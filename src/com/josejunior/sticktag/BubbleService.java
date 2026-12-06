@@ -3,13 +3,16 @@ package com.josejunior.sticktag;
 import android.accessibilityservice.AccessibilityService;
 import android.content.ComponentName;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -21,11 +24,14 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -129,7 +135,9 @@ public class BubbleService extends AccessibilityService {
         JSONObject d0 = Store.load(this);
         onCache = d0.optBoolean("bubbleOn", true);
         sizeCache = d0.optString("stkSize", "m");
+        capBtnOn = d0.optBoolean("capBtn", true);
     }
+    boolean capBtnOn = true;
     String sizeCache = "m";
 
     /** Altura da caixa dos stickers, conforme o tamanho escolhido (Pequeno a Enorme). */
@@ -216,6 +224,9 @@ public class BubbleService extends AccessibilityService {
         if (pkg.equals(getPackageName())) return;
         Specials.onA11y(this, e, pkg);
         if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            // 7.0: botão 📸 no TikTok (no máximo a cada 1,5 s)
+            long nowC = System.currentTimeMillis();
+            if (nowC - lastCapCheck > 1500 && (CAP_APPS.contains(pkg) || capBtnShown)) { lastCapCheck = nowC; checkCapBtn(); }
             // rede de segurança: se a bolha devia estar à vista e não está, volta a verificar (no máximo a cada 1,5 s)
             long now = System.currentTimeMillis();
             // a conversa mudou (chegou ou saiu uma mensagem): lê as últimas mensagens para perceber o ambiente
@@ -258,6 +269,9 @@ public class BubbleService extends AccessibilityService {
             }
             checkKeyboard();
             recheckSoon();
+            checkCapBtn();
+            ui.removeCallbacks(capRecheck);
+            ui.postDelayed(capRecheck, 600);
         }
     }
 
@@ -402,7 +416,7 @@ public class BubbleService extends AccessibilityService {
                 } else app = "";
             }
         }
-        boolean want = ime && app.length() > 0 && enabledByUser() && !myImeActive();
+        boolean want = ime && app.length() > 0 && enabledByUser() && !myImeActive() && !capBusy;
         if (want && !shown) show();
         else if (!want && shown) hide();
         else if (want && expanded) positionPanel();
@@ -517,7 +531,238 @@ public class BubbleService extends AccessibilityService {
     public void onDestroy() {
         if (inst == this) inst = null;
         hide();
+        hideCapBtn();
+        removeCapOverlay();
+        removePill();
+        CaptureService c = CaptureService.inst;
+        if (c != null) c.endAll(null);
         super.onDestroy();
+    }
+
+    /* ---------- 7.0: guardar stickers do ecrã ---------- */
+    static final Set<String> CAP_APPS = new HashSet<String>(Arrays.asList("com.zhiliaoapp.musically", "com.ss.android.ugc.trill",
+            "com.zhiliaoapp.musically.go", "com.ss.android.ugc.tiktok.lite"));
+    boolean capBusy = false, capBtnShown = false;
+    long lastCapCheck = 0;
+    TextView capBtn, pill;
+    WindowManager.LayoutParams capLp;
+    FrameLayout capRoot;
+    WebView capWeb;
+    int capW, capH;
+    final Runnable capRecheck = new Runnable() { @Override public void run() { checkCapBtn(); } };
+
+    /** O botão 📸 aparece quando o TikTok está à frente (e a opção está ligada). */
+    void checkCapBtn() {
+        if (wm == null) return;
+        loadOpts();
+        String fg = capBusy || !capBtnOn ? null : foregroundApp();
+        boolean want = fg != null && CAP_APPS.contains(fg);
+        if (want && !capBtnShown) showCapBtn();
+        else if (!want && capBtnShown) hideCapBtn();
+    }
+
+    void showCapBtn() {
+        if (capBtn == null) {
+            TextView t = new TextView(this);
+            t.setText("📸");
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+            t.setGravity(Gravity.CENTER);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(0xD91C2028);
+            g.setStroke(dp(1), 0x66FFFFFF);
+            t.setBackground(g);
+            t.setAlpha(0.85f);
+            t.setContentDescription("Guardar sticker");
+            t.setOnTouchListener(capTouch);
+            capBtn = t;
+        }
+        capLp = baseParams();
+        capLp.width = dp(46); capLp.height = dp(46);
+        int sw = getResources().getDisplayMetrics().widthPixels, sh = getResources().getDisplayMetrics().heightPixels;
+        JSONObject d = Store.load(this);
+        capLp.x = Math.max(0, Math.min(sw - dp(46), d.optInt("capX", sw - dp(54))));
+        capLp.y = Math.max(0, Math.min(sh - dp(46), d.optInt("capY", Math.round(sh * 0.30f))));
+        try { wm.addView(capBtn, capLp); capBtnShown = true; } catch (Exception e) { capBtnShown = false; }
+    }
+
+    void hideCapBtn() {
+        if (!capBtnShown) return;
+        try { wm.removeView(capBtn); } catch (Exception ignored) {}
+        capBtnShown = false;
+    }
+
+    /** Tocar = guardar um sticker; arrastar = mudar o botão de sítio. */
+    final View.OnTouchListener capTouch = new View.OnTouchListener() {
+        float sx, sy; int lx, ly; boolean moved;
+        @Override public boolean onTouch(View v, MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    sx = e.getRawX(); sy = e.getRawY(); lx = capLp.x; ly = capLp.y; moved = false; v.setAlpha(1f);
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = e.getRawX() - sx, dy = e.getRawY() - sy;
+                    if (!moved && Math.hypot(dx, dy) > dp(8)) moved = true;
+                    if (moved) {
+                        capLp.x = Math.round(lx + dx); capLp.y = Math.round(ly + dy);
+                        try { wm.updateViewLayout(v, capLp); } catch (Exception ignored) {}
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                    v.setAlpha(0.85f);
+                    if (moved) {
+                        synchronized (Store.LOCK) {
+                            try { JSONObject d = Store.load(BubbleService.this); d.put("capX", capLp.x); d.put("capY", capLp.y); Store.save(BubbleService.this, d); } catch (Exception ignored) {}
+                        }
+                    } else CaptureActivity.start(BubbleService.this);
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    v.setAlpha(0.85f);
+                    return true;
+            }
+            return false;
+        }
+    };
+
+    /** Durante a captura escondem-se a bolha e o botão (para não aparecerem na imagem). */
+    void capturing(final boolean on) {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                capBusy = on;
+                if (on) { hideCapBtn(); if (shown) hide(); }
+                else { checkCapBtn(); recheckSoon(); }
+            }
+        });
+    }
+
+    /** Mostra o ecrã congelado para escolheres o sticker. */
+    void showCapture(int w, int h) {
+        if (wm == null) return;
+        capBusy = true;
+        hideCapBtn();
+        if (shown) hide();
+        removeCapOverlay();
+        capW = w; capH = h;
+        capRoot = new FrameLayout(this) {
+            @Override public boolean dispatchKeyEvent(KeyEvent ev) {
+                if (ev.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+                    if (ev.getAction() == KeyEvent.ACTION_UP) cancelCapture();
+                    return true;
+                }
+                return super.dispatchKeyEvent(ev);
+            }
+        };
+        capWeb = new WebView(this);
+        capWeb.setBackgroundColor(Color.BLACK);
+        WebSettings s = capWeb.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setTextZoom(100);
+        capWeb.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        capWeb.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, String url) { return Web.serve(BubbleService.this, url); }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, String url) { return true; }
+        });
+        capWeb.addJavascriptInterface(new CapBridge(), "CB");
+        capRoot.addView(capWeb, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        int type = Build.VERSION.SDK_INT >= 22 ? 2032 /* TYPE_ACCESSIBILITY_OVERLAY */ : WindowManager.LayoutParams.TYPE_SYSTEM_ALERT;
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, type,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.OPAQUE);
+        p.gravity = Gravity.TOP | Gravity.LEFT;
+        try { wm.addView(capRoot, p); } catch (Exception e) { capRoot = null; capWeb = null; cancelCapture(); return; }
+        capWeb.loadUrl(Web.HOST + "capture.html");
+        capWeb.requestFocus();
+    }
+
+    void removeCapOverlay() {
+        if (capRoot != null) {
+            try { wm.removeView(capRoot); } catch (Exception ignored) {}
+            try { capWeb.destroy(); } catch (Exception ignored) {}
+        }
+        capRoot = null; capWeb = null;
+    }
+
+    void cancelCapture() {
+        removeCapOverlay();
+        CaptureService c = CaptureService.inst;
+        if (c != null) c.endAll(null); else captureEnded();
+    }
+
+    /** Aviso pequeno «A gravar…», longe do sticker (para não sair na gravação). */
+    void showPill(final Rect r, final int ms) {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                removePill();
+                if (wm == null) return;
+                TextView t = new TextView(BubbleService.this);
+                t.setTextColor(Color.WHITE);
+                t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                t.setPadding(dp(14), dp(8), dp(14), dp(8));
+                GradientDrawable g = new GradientDrawable();
+                g.setCornerRadius(dp(20));
+                g.setColor(0xE6000000);
+                t.setBackground(g);
+                int type = Build.VERSION.SDK_INT >= 22 ? 2032 : WindowManager.LayoutParams.TYPE_SYSTEM_ALERT;
+                WindowManager.LayoutParams p = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, type,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                        PixelFormat.TRANSLUCENT);
+                p.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                p.y = r.centerY() > capH / 2 ? dp(48) : Math.max(dp(48), capH - dp(140));
+                pill = t;
+                try { wm.addView(t, p); } catch (Exception e) { pill = null; return; }
+                final long end = System.currentTimeMillis() + 400 + ms;
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        if (pill == null) return;
+                        long left = end - System.currentTimeMillis();
+                        if (left > 0) {
+                            pill.setText("● A gravar o sticker… " + (left / 1000 + 1) + " s  (não mexas no ecrã)");
+                            ui.postDelayed(this, 250);
+                        } else pill.setText("A preparar o sticker…");
+                    }
+                });
+            }
+        });
+    }
+
+    void removePill() {
+        if (pill != null) { try { wm.removeView(pill); } catch (Exception ignored) {} }
+        pill = null;
+    }
+
+    /** A captura acabou (bem ou mal): arruma os ecrãs e volta a pôr o botão e a bolha. */
+    void captureEnded() {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                removeCapOverlay();
+                removePill();
+                capBusy = false;
+                checkCapBtn();
+                recheckSoon();
+            }
+        });
+    }
+
+    final class CapBridge {
+        @JavascriptInterface public String info() {
+            try { return new JSONObject().put("w", capW).put("h", capH).put("img", "c/cap/screen.jpg?t=" + System.currentTimeMillis()).toString(); }
+            catch (Exception e) { return "{}"; }
+        }
+        @JavascriptInterface public void cancel() {
+            ui.post(new Runnable() { @Override public void run() { cancelCapture(); } });
+        }
+        @JavascriptInterface public void select(final int x, final int y, final int w, final int h, final boolean anim, final int ms) {
+            ui.post(new Runnable() {
+                @Override public void run() {
+                    removeCapOverlay();
+                    CaptureService c = CaptureService.inst;
+                    if (c == null) { captureEnded(); return; }
+                    c.begin(x, y, w, h, anim, ms);
+                }
+            });
+        }
     }
 
     final class Bridge {

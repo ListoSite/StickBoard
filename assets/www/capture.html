@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Guardar sticker</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden; font-family: Roboto, system-ui, sans-serif;
+    -webkit-user-select: none; user-select: none; touch-action: none; }
+  #cv { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  #panel { position: fixed; left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); background: #15181f; border: 1px solid #262b36;
+    border-radius: 20px; padding: 10px 12px 12px; box-shadow: 0 8px 30px rgba(0,0,0,.6); }
+  #hint { font-size: 14px; line-height: 1.35; text-align: center; color: #d7dbe3; margin: 2px 4px 10px; min-height: 19px; }
+  #hint b { color: #fff; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+  .seg button, .durs button { height: 38px; border-radius: 12px; border: 1px solid #2c3240; background: #1d212b; color: #cfd4de; font-size: 14px; font-weight: 600; }
+  .seg button.on, .durs button.on { background: #25D366; border-color: #25D366; color: #06210f; }
+  .durs { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 13px; color: #9aa1ad; }
+  .durs span { flex: 1.3; }
+  .durs button { flex: 1; height: 32px; font-size: 13px; }
+  .hidden { display: none !important; }
+  .row { display: flex; gap: 8px; }
+  .btn { flex: 1; height: 46px; border-radius: 14px; border: 0; font-weight: 700; font-size: 15px; background: #262b36; color: #fff; }
+  .btn.pr { background: #25D366; color: #06210f; flex: 1.4; }
+  .btn:disabled { opacity: .35; }
+  #msg { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); background: rgba(0,0,0,.85); padding: 12px 18px; border-radius: 14px; font-size: 15px; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="msg">A abrir…</div>
+<div id="panel">
+  <div id="hint">Toca no sticker <b>ou</b> arrasta um quadrado à volta dele</div>
+  <div class="seg" id="mode"><button data-m="0">🖼 Parado</button><button data-m="1">🎞 Animado</button></div>
+  <div class="durs" id="durs"><span>Gravar durante</span><button data-d="2000">2 s</button><button data-d="3000">3 s</button><button data-d="5000">5 s</button></div>
+  <div class="row"><button class="btn" id="cancel">Cancelar</button><button class="btn pr" id="ok" disabled>Guardar sticker</button></div>
+</div>
+<script src="capsel.js"></script>
+</body>
+</html>

@@ -46,6 +46,11 @@ import java.util.zip.ZipOutputStream;
 
 public class MainActivity extends Activity {
     static final String HOST = Web.HOST;
+    /** 7.0: a captura de um sticker do ecrã acabou (extra "cap" = JSON com as imagens). */
+    static final String ACTION_CAPTURED = "com.josejunior.sticktag.CAPTURED";
+    /** 7.0: tocaste em «Guardar sticker» nas definições rápidas sem a bolha ligada. */
+    static final String ACTION_CAP_NEED_BUBBLE = "com.josejunior.sticktag.CAP_NEED_BUBBLE";
+    volatile String pendingCap = null;
     static final int REQ_PICK = 11, REQ_WA = 12, REQ_EXPORT = 13, REQ_BACKUP = 14, REQ_RESTORE = 15, REQ_CREATE = 16, REQ_FOLDER = 17, REQ_ANIM = 18, REQ_BKDIR = 19;
     static final String WA = "com.whatsapp", WA_B = "com.whatsapp.w4b";
 
@@ -85,14 +90,31 @@ public class MainActivity extends Activity {
         });
         web.addJavascriptInterface(new Bridge(), "Android");
         setContentView(web);
-        takeShared(getIntent());
+        if (!takeCap(getIntent())) takeShared(getIntent());
         web.loadUrl(HOST + "index.html");
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (takeCap(intent)) { js("onCaptured", "0"); return; }
         if (takeShared(intent)) js("onShared", String.valueOf(shared.size()));
+    }
+
+    boolean takeCap(Intent it) {
+        if (it == null) return false;
+        if (ACTION_CAPTURED.equals(it.getAction())) {
+            String j = it.getStringExtra("cap");
+            if (j != null) pendingCap = j;
+            it.setAction(null);
+            return j != null;
+        }
+        if (ACTION_CAP_NEED_BUBBLE.equals(it.getAction())) {
+            pendingCap = "{\"needBubble\":true}";
+            it.setAction(null);
+            return true;
+        }
+        return false;
     }
 
     boolean takeShared(Intent it) {
@@ -751,6 +773,26 @@ public class MainActivity extends Activity {
                     return d.toString();
                 } catch (JSONException e) { return err("erro a guardar"); }
             }
+        }
+
+        /** 7.0: a captura do ecrã à espera de ser aberta (ou "" se não houver). */
+        @JavascriptInterface
+        public String takeCapture() { String c = pendingCap; pendingCap = null; return c == null ? "" : c; }
+
+        /** 7.0: pede ao Android para pôr o «Guardar sticker» nas definições rápidas (Android 13+). */
+        @JavascriptInterface
+        public boolean addCaptureTile() {
+            if (Build.VERSION.SDK_INT < 33) return false;
+            try {
+                Object sbm = getSystemService(Class.forName("android.app.StatusBarManager"));
+                java.lang.reflect.Method m = sbm.getClass().getMethod("requestAddTileService", android.content.ComponentName.class,
+                        CharSequence.class, android.graphics.drawable.Icon.class, java.util.concurrent.Executor.class, java.util.function.Consumer.class);
+                m.invoke(sbm, new android.content.ComponentName(MainActivity.this, CaptureTile.class), "Guardar sticker",
+                        android.graphics.drawable.Icon.createWithResource(MainActivity.this, R.drawable.ic_cap),
+                        new java.util.concurrent.Executor() { @Override public void execute(Runnable r) { ui.post(r); } },
+                        new java.util.function.Consumer<Integer>() { @Override public void accept(Integer r) { js("onTileAdded", String.valueOf(r)); } });
+                return true;
+            } catch (Exception e) { return false; }
         }
 
         @JavascriptInterface

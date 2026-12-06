@@ -1469,6 +1469,12 @@ function openAnimCreator(packId, media, opts = {}) {
   let video = null, frames = null, srcW = 0, srcH = 0;
   async function init() {
     try {
+      if (media.frames) {
+        // 7.0: imagens apanhadas do ecrã (já sem fundo)
+        frames = []; let t = 0;
+        for (const f of media.frames) { frames.push({ c: f.c, t, d: f.d }); t += f.d; }
+        st.dur = t; srcW = frames[0].c.width; srcH = frames[0].c.height;
+      } else {
       const blob = await (await fetch(media.url)).blob();
       if (isVideo) {
         video = document.createElement('video');
@@ -1493,11 +1499,12 @@ function openAnimCreator(packId, media, opts = {}) {
         }
         st.dur = t; srcW = frames[0].c.width; srcH = frames[0].c.height;
       }
+      }
       st.len = Math.min(3, st.dur); 
       $('#ss', sheet).max = Math.max(0, st.dur - 0.3);
       $('#sl', sheet).max = Math.max(0.5, Math.min(8, st.dur, 120 / st.fps));
       $('#sl', sheet).value = st.len;
-      $('#info', sheet).textContent = `${isVideo ? 'Vídeo' : media.mime.includes('webp') ? 'Animação' : 'GIF'} de ${fmt(st.dur)} s`;
+      $('#info', sheet).textContent = `${media.frames ? 'Captura' : isVideo ? 'Vídeo' : media.mime.includes('webp') ? 'Animação' : 'GIF'} de ${fmt(st.dur)} s`;
       upd(); await showAt(st.start);
     } catch (e) {
       $('#info', sheet).textContent = 'Não consegui abrir: ' + (e.message || e);
@@ -1640,6 +1647,91 @@ function openAnimCreator(packId, media, opts = {}) {
   init();
 }
 
+
+/* ---------- 7.0: stickers guardados do ecrã (TikTok e outras apps) ---------- */
+function loadImg(src) {
+  return new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => bad(new Error('imagem')); im.src = src; });
+}
+
+async function openCaptured(cap) {
+  if (cap.needBubble) {
+    const r = await dialog({ title: 'Liga a bolha primeiro', text: 'Para guardar stickers do ecrã, o StickTag precisa da bolha ligada (acessibilidade). Está no separador Teclado › Bolha flutuante.',
+      buttons: [{ label: 'Agora não', cls: 'ghost', value: null }, { label: 'Ativar a bolha', cls: 'primary', value: 1 }] });
+    if (r) A.openAccessibilitySettings();
+    return;
+  }
+  if (!cap.frames || !cap.frames.length) return;
+  busy('A abrir o sticker…');
+  let ims;
+  try { ims = await Promise.all(cap.frames.map(f => loadImg(f + '?t=' + Date.now()))); } catch (e) { busy(null); return toast('Não consegui abrir a captura'); }
+  busy(null);
+  const w = ims[0].naturalWidth, h = ims[0].naturalHeight;
+  const raw = ims.map(im => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, w, h);
+    return x.getImageData(0, 0, w, h);
+  });
+  const durs = raw.map((_, i) => Math.max(20, +(cap.durs || [])[i] || 100));
+  const anim = !!cap.anim && raw.length > 1;
+  const bg = CapCut.bgOf(raw[0].data, w, h);
+  const st = { on: bg.share >= 0.25, tol: 30 };
+  const secs = (durs.reduce((a, b) => a + b, 0) / 1000).toFixed(1).replace('.', ',');
+  const sheet = el(`<div class="sheet"><div class="hd"><h3>Sticker do ecrã</h3><button class="iconbtn" id="x">${ICON.close}</button></div><div class="bd">
+    <div style="display:grid;place-items:center"><canvas id="pv" width="512" height="512" style="width:min(260px,70vw);height:min(260px,70vw);border-radius:16px;background-color:#1c2028;background-image:linear-gradient(45deg,#232832 25%,transparent 25%,transparent 75%,#232832 75%),linear-gradient(45deg,#232832 25%,transparent 25%,transparent 75%,#232832 75%);background-size:20px 20px;background-position:0 0,10px 10px"></canvas></div>
+    <div class="hint" style="text-align:center;margin:8px 0 10px">${anim ? `🎞 Animado · ${raw.length} imagens · ${secs} s` : '🖼 Parado'}${cap.note ? '<br>' + esc(cap.note) : ''}</div>
+    <div class="opt" style="padding:4px 2px 8px"><div class="t"><b>Tirar o fundo</b><div class="small muted">Apaga a cor à volta do sticker (por exemplo o fundo dos comentários).</div></div><button class="sw ${st.on ? 'on' : ''}" id="bgsw"></button></div>
+    <label class="field" id="tolf"><span>Quanto apagar</span><input type="range" id="tol" min="6" max="90" value="${st.tol}" style="width:100%"></label>
+    <button class="btn primary block" id="go">Escolher o pack e continuar</button>
+    <div class="note">A seguir dás os emojis e as palavras${anim ? ' e escolhes o bocado da animação' : ' e podes limpar o resto com a borracha'}.</div>
+  </div></div>`);
+  let stop = false, out = [], timer = null, idx = 0;
+  const ov = openOverlay(sheet, { modal: true, onClose: () => { stop = true; clearTimeout(timer); } });
+  $('#x', sheet).onclick = () => closeOverlay(ov);
+  const pv = $('#pv', sheet), pctx = pv.getContext('2d');
+  const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h;
+  const tctx = tmp.getContext('2d');
+  function process() {
+    const imgs = raw.map(r => new ImageData(new Uint8ClampedArray(r.data), w, h));
+    if (st.on) imgs.forEach(im => CapCut.cut(im.data, w, h, bg.c, st.tol));
+    const b = CapCut.bbox(imgs, w, h) || { x: 0, y: 0, w, h };
+    // quadrado com uma margem pequena, para o criador mostrar o sticker inteiro
+    const side = Math.max(b.w, b.h) + 8;
+    out = imgs.map(im => {
+      tctx.putImageData(im, 0, 0);
+      const c = document.createElement('canvas'); c.width = c.height = side;
+      c.getContext('2d').drawImage(tmp, b.x, b.y, b.w, b.h, Math.round((side - b.w) / 2), Math.round((side - b.h) / 2), b.w, b.h);
+      return c;
+    });
+    $('#tolf', sheet).classList.toggle('hidden', !st.on);
+  }
+  function show() {
+    if (stop || !out.length) return;
+    idx = idx % out.length;
+    pctx.clearRect(0, 0, 512, 512);
+    pctx.drawImage(out[idx], 0, 0, 512, 512);
+    if (out.length > 1) timer = setTimeout(() => { idx++; show(); }, durs[idx] || 100);
+  }
+  const redo = () => { clearTimeout(timer); process(); show(); };
+  let deb = null;
+  $('#tol', sheet).oninput = e => { st.tol = +e.target.value; clearTimeout(deb); deb = setTimeout(redo, 180); };
+  $('#bgsw', sheet).onclick = e => { st.on = !st.on; e.currentTarget.classList.toggle('on', st.on); redo(); };
+  $('#go', sheet).onclick = async () => {
+    const pid = await choosePack('Para que pack vai o sticker?');
+    if (!pid) return;
+    const p = packOf(pid);
+    if (!p) return;
+    if (!isKb(p) && !!p.animated !== anim) {
+      return toast(anim ? 'Esse pack do WhatsApp é de estáticos: escolhe um pack animado ou «Só teclado».' : 'Esse pack é só de animados: escolhe um de estáticos ou «Só teclado».', 3800);
+    }
+    if (visible(p).length >= maxOf(p)) return toast('Esse pack já está cheio: escolhe outro', 3000);
+    const list = out;
+    closeOverlay(ov);
+    const onSaved = () => { toast(`Guardado em «${p.name}» ✓`, 1800); render(); };
+    if (anim) openAnimCreator(pid, { mime: 'image/frames', frames: list.map((c, i) => ({ c, d: durs[i] / 1000 })) }, { edit: true, onSaved });
+    else openCreator(pid, list[0].toDataURL('image/png'), { edit: true, onSaved });
+  };
+  redo();
+}
 
 /*
  * Extras do criador quando vens das pastas (botão Editar): emojis e especial no mesmo ecrã,
@@ -2700,6 +2792,27 @@ function viewKeyboard() {
     sp.style.background = on ? '' : 'var(--greenSoft)'; sp.style.color = on ? '' : 'var(--green)';
   });
   v.appendChild(bc);
+  // 7.0: guardar stickers do ecrã
+  v.appendChild(el(`<div class="sec">Guardar stickers do ecrã</div>`));
+  const cc = el(`<div class="card">
+    <div class="hint" style="margin-bottom:10px">Viste um sticker nos comentários do TikTok (ou noutra app)? Guarda-o aqui, parado ou animado.</div>
+    <ol class="steps" style="margin:0 0 12px">
+      <li>No TikTok toca no botão <b>📸</b> (arrasta-o para o mudar de sítio). Noutras apps usa o botão <b>Guardar sticker</b> das definições rápidas (puxa a barra de cima › lápis ✏️ › arrasta-o para cima).</li>
+      <li>O Android pergunta se o StickTag pode gravar o ecrã: escolhe <b>Ecrã inteiro</b> e <b>Começar</b>.</li>
+      <li>Toca no sticker (ou arrasta um quadrado à volta dele), escolhe <b>Parado</b> ou <b>Animado</b> e toca em <b>Guardar sticker</b>.</li>
+      <li>A app abre: tiras o fundo, escolhes o pack e dás os emojis.</li></ol>
+    <div class="opt" style="padding:6px 0"><div class="t"><b>Botão 📸 no TikTok</b><div class="small muted">Aparece só com o TikTok aberto.</div></div><button class="sw ${S.data.capBtn !== false ? 'on' : ''}" id="cbtn"></button></div>
+    ${bs.sdk >= 33 ? '<button class="btn block" id="ctile" style="margin-top:8px">Pôr «Guardar sticker» nas definições rápidas</button>' : ''}
+    <div class="hint" style="margin-top:10px">${bs.enabled ? '' : '<b>Precisa da bolha ativada</b> (em cima). '}A gravação só dura enquanto escolhes o sticker e nada sai do telemóvel.</div>
+  </div>`);
+  cc.querySelector('#cbtn').onclick = e => {
+    const val = !e.currentTarget.classList.contains('on');
+    try { S.data = JSON.parse(A.setOption('capBtn', val)); } catch (er) {}
+    e.currentTarget.classList.toggle('on', val);
+  };
+  const ctile = cc.querySelector('#ctile');
+  if (ctile) ctile.onclick = () => { if (!A.addCaptureTile || !A.addCaptureTile()) toast('Puxa a barra de cima › lápis ✏️ › arrasta «Guardar sticker»', 3600); };
+  v.appendChild(cc);
   v.appendChild(el(`<div class="sec">Como se usa</div>`));
   v.appendChild(el(`<div class="card">
     <div class="how"><div class="n">1</div><div class="t"><b>Escreve no teu teclado</b>Por exemplo “eu te amo muito”, no Fleksy ou noutro.</div></div>
@@ -4420,6 +4533,13 @@ window.App = {
   },
   onExported(ok) { toast(ok ? 'Ficheiro guardado. Agora importa-o no Gboard.' : 'Não foi guardado', 3200); },
   onShared() { reload(); render(); askSharedPack(); },
+  onCaptured() {
+    let c = '';
+    try { c = A.takeCapture ? A.takeCapture() : ''; } catch (e) {}
+    if (!c) return;
+    try { reload(); openCaptured(JSON.parse(c)); } catch (e) { toast('Não consegui abrir a captura'); }
+  },
+  onTileAdded(r) { r = +r; toast(r === 2 ? 'Botão «Guardar sticker» posto nas definições rápidas ✓' : r === 1 ? 'Já estava nas definições rápidas ✓' : 'Não foi posto', 3000); },
   back() {
     if (busyEl) return true;
     if (S.ov.length) { closeOverlay(); return true; }
@@ -4444,4 +4564,5 @@ document.addEventListener('visibilitychange', () => {
   await loadEmoji();
   try { Suggest.setEmojis(EMO); } catch (e) {}
   if (A.sharedCount && A.sharedCount() > 0) askSharedPack();
+  window.App.onCaptured();
 })();

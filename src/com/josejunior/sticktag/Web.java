@@ -22,7 +22,7 @@ public final class Web {
         MIME.put("html", "text/html"); MIME.put("js", "application/javascript"); MIME.put("css", "text/css");
         MIME.put("json", "application/json"); MIME.put("png", "image/png"); MIME.put("webp", "image/webp");
         MIME.put("svg", "image/svg+xml"); MIME.put("wasm", "application/wasm"); MIME.put("mp4", "video/mp4");
-        MIME.put("webm", "video/webm"); MIME.put("gif", "image/gif"); MIME.put("mov", "video/quicktime"); MIME.put("3gp", "video/3gpp");
+        MIME.put("webm", "video/webm"); MIME.put("jpg", "image/jpeg"); MIME.put("gif", "image/gif"); MIME.put("mov", "video/quicktime"); MIME.put("3gp", "video/3gpp");
     }
 
     static WebResourceResponse notFound() {
