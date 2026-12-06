@@ -1663,7 +1663,9 @@ async function openCaptured(cap) {
   if (!cap.frames || !cap.frames.length) return;
   busy('A abrir o sticker…');
   let ims;
-  try { ims = await Promise.all(cap.frames.map(f => loadImg(f + '?t=' + Date.now()))); } catch (e) { busy(null); return toast('Não consegui abrir a captura'); }
+  // as imagens estão na cache da app: o caminho vem como «cap/…» e é servido em «c/cap/…»
+  const capUrl = f => (/^(c\/|https?:|data:)/.test(f) ? f : 'c/' + f) + '?t=' + Date.now();
+  try { ims = await Promise.all(cap.frames.map(f => loadImg(capUrl(f)))); } catch (e) { busy(null); return toast('Não consegui abrir as imagens da captura', 3000); }
   busy(null);
   const w = ims[0].naturalWidth, h = ims[0].naturalHeight;
   const raw = ims.map(im => {
@@ -4537,7 +4539,10 @@ window.App = {
     let c = '';
     try { c = A.takeCapture ? A.takeCapture() : ''; } catch (e) {}
     if (!c) return;
-    try { reload(); openCaptured(JSON.parse(c)); } catch (e) { toast('Não consegui abrir a captura'); }
+    let cap;
+    try { cap = JSON.parse(c); } catch (e) { return toast('A captura chegou estragada', 3000); }
+    reload();
+    openCaptured(cap).catch(e => { busy(null); toast('Erro ao abrir a captura: ' + (e && e.message || e), 4000); });
   },
   onTileAdded(r) { r = +r; toast(r === 2 ? 'Botão «Guardar sticker» posto nas definições rápidas ✓' : r === 1 ? 'Já estava nas definições rápidas ✓' : 'Não foi posto', 3000); },
   back() {
