@@ -16,13 +16,17 @@ public class CaptureActivity extends Activity {
     static final int REQ = 71;
 
     /** Começa a guardar um sticker do ecrã (botão 📸 ou definições rápidas). */
-    static void start(Context c) {
+    static void start(Context c) { start(c, null, 0); }
+
+    /** rect = sticker já escolhido no print (x, y, w, h): o serviço só grava esse bocado durante ms. */
+    static void start(Context c, int[] rect, int ms) {
         CaptureService s = CaptureService.inst;
         if (s != null) s.endAll(null);
         BubbleService b = BubbleService.inst;
         if (b != null) b.capturing(true);
         Intent it = new Intent(c, CaptureActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+        if (rect != null) it.putExtra("rect", rect).putExtra("ms", ms);
         try { c.startActivity(it); } catch (Exception e) { if (b != null) b.capturing(false); }
     }
 
@@ -45,6 +49,8 @@ public class CaptureActivity extends Activity {
         if (req != REQ) return;
         if (res == RESULT_OK && data != null) {
             Intent s = new Intent(this, CaptureService.class).putExtra("code", res).putExtra("data", data);
+            int[] rect = getIntent().getIntArrayExtra("rect");
+            if (rect != null) s.putExtra("rect", rect).putExtra("ms", getIntent().getIntExtra("ms", 3000));
             try {
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s);
             } catch (Exception e) {

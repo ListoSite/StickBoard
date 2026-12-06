@@ -2,11 +2,16 @@ package com.josejunior.sticktag;
 
 import android.accessibilityservice.AccessibilityService;
 import android.content.ComponentName;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.hardware.HardwareBuffer;
 import android.os.Build;
+import android.os.HandlerThread;
+import android.os.SystemClock;
+import android.view.Display;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -31,6 +36,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -536,6 +542,8 @@ public class BubbleService extends AccessibilityService {
         removePill();
         CaptureService c = CaptureService.inst;
         if (c != null) c.endAll(null);
+        shotRun++;
+        if (shotThread != null) shotThread.quitSafely();
         super.onDestroy();
     }
 
@@ -615,7 +623,7 @@ public class BubbleService extends AccessibilityService {
                         synchronized (Store.LOCK) {
                             try { JSONObject d = Store.load(BubbleService.this); d.put("capX", capLp.x); d.put("capY", capLp.y); Store.save(BubbleService.this, d); } catch (Exception ignored) {}
                         }
-                    } else CaptureActivity.start(BubbleService.this);
+                    } else startCapture(false);
                     return true;
                 case MotionEvent.ACTION_CANCEL:
                     v.setAlpha(0.85f);
@@ -738,6 +746,9 @@ public class BubbleService extends AccessibilityService {
             @Override public void run() {
                 removeCapOverlay();
                 removePill();
+                shotRun++;
+                final Bitmap sc = shotScreen; shotScreen = null;
+                if (sc != null) shotH().post(new Runnable() { @Override public void run() { sc.recycle(); } });
                 capBusy = false;
                 checkCapBtn();
                 recheckSoon();
@@ -745,18 +756,191 @@ public class BubbleService extends AccessibilityService {
         });
     }
 
+    /* ---------- 7.0.2: captura sem pergunta (prints da acessibilidade, Android 11+) ---------- */
+    Bitmap shotScreen;          // o print onde escolhes o sticker (modo sem pergunta)
+    volatile int shotRun = 0;   // muda quando a captura acaba (pára gravações antigas)
+    HandlerThread shotThread;
+    Handler shotHandler;
+
+    Handler shotH() {
+        if (shotHandler == null) {
+            shotThread = new HandlerThread("sticktag-shot");
+            shotThread.start();
+            shotHandler = new Handler(shotThread.getLooper());
+        }
+        return shotHandler;
+    }
+
+    interface ShotCb { void ok(Bitmap b); void fail(int code); }
+
+    /** Tira um print do ecrã (sem perguntar nada). O resultado chega na linha "shot". */
+    void shoot(final ShotCb cb) {
+        final Handler h = shotH();
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, new java.util.concurrent.Executor() {
+                @Override public void execute(Runnable r) { h.post(r); }
+            }, new TakeScreenshotCallback() {
+                @Override public void onSuccess(ScreenshotResult r) {
+                    Bitmap b = null;
+                    try {
+                        HardwareBuffer hb = r.getHardwareBuffer();
+                        Bitmap hw = Bitmap.wrapHardwareBuffer(hb, r.getColorSpace());
+                        if (hw != null) { b = hw.copy(Bitmap.Config.ARGB_8888, false); hw.recycle(); }
+                        hb.close();
+                    } catch (Throwable t) { b = null; }
+                    if (b == null) cb.fail(-1); else cb.ok(b);
+                }
+                @Override public void onFailure(int code) { cb.fail(code); }
+            });
+        } catch (Throwable t) {
+            h.post(new Runnable() { @Override public void run() { cb.fail(-2); } });
+        }
+    }
+
+    /** Botão 📸 ou «Guardar sticker»: tira o print sem perguntar; se não der, usa a gravação do ecrã (pergunta). */
+    void startCapture(final boolean fromTile) {
+        if (Build.VERSION.SDK_INT < 30) { CaptureActivity.start(this); return; }
+        CaptureService old = CaptureService.inst;
+        if (old != null) old.endAll(null);
+        capBusy = true;
+        hideCapBtn();
+        if (shown) hide();
+        removeCapOverlay();
+        if (fromTile) {
+            // fecha a barra das notificações antes do print
+            performGlobalAction(Build.VERSION.SDK_INT >= 31 ? 15 /* GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE */ : GLOBAL_ACTION_BACK);
+        }
+        final int run = ++shotRun;
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                shoot(new ShotCb() {
+                    @Override public void ok(Bitmap b) {
+                        if (run != shotRun) { b.recycle(); return; }
+                        if (CaptureService.mostlyBlack(b)) { b.recycle(); toastUi("Esta app não deixa tirar prints (fica tudo preto)."); captureEnded(); return; }
+                        try {
+                            java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(CaptureService.capDir(BubbleService.this), "screen.jpg"));
+                            try { b.compress(Bitmap.CompressFormat.JPEG, 88, o); } finally { o.close(); }
+                        } catch (Exception e) { b.recycle(); toastUi("Não consegui guardar o print."); captureEnded(); return; }
+                        final Bitmap sb = b;
+                        ui.post(new Runnable() {
+                            @Override public void run() {
+                                if (run != shotRun) { sb.recycle(); return; }
+                                shotScreen = sb;
+                                showCapture(sb.getWidth(), sb.getHeight());
+                            }
+                        });
+                    }
+                    @Override public void fail(int code) {
+                        // sem a autorização dos prints (ex.: a bolha ainda não foi religada depois de atualizar): usa a gravação
+                        ui.post(new Runnable() {
+                            @Override public void run() {
+                                if (run != shotRun) return;
+                                capBusy = false;
+                                CaptureActivity.start(BubbleService.this);
+                            }
+                        });
+                    }
+                });
+            }
+        }, fromTile ? 700 : 200);
+    }
+
+    void toastUi(final String msg) {
+        ui.post(new Runnable() { @Override public void run() { android.widget.Toast.makeText(BubbleService.this, msg, android.widget.Toast.LENGTH_LONG).show(); } });
+    }
+
+    /** Escolheste o sticker no print. Parado: já está. Animado: 3 prints por segundo, ou a gravação (mais fluida, pergunta). */
+    void shotSelect(int x, int y, int w, int h, boolean anim, int ms, boolean fluid) {
+        final Bitmap sc = shotScreen;
+        if (sc == null) { captureEnded(); return; }
+        int W = sc.getWidth(), H = sc.getHeight();
+        x = Math.max(0, Math.min(W - 2, x)); y = Math.max(0, Math.min(H - 2, y));
+        w = Math.max(2, Math.min(W - x, w)); h = Math.max(2, Math.min(H - y, h));
+        final android.graphics.Rect r = new android.graphics.Rect(x, y, x + w, y + h);
+        if (!anim) {
+            shotH().post(new Runnable() {
+                @Override public void run() {
+                    ArrayList<Bitmap> fr = new ArrayList<Bitmap>();
+                    ArrayList<Long> tm = new ArrayList<Long>();
+                    fr.add(CaptureService.fit(Bitmap.createBitmap(sc, r.left, r.top, r.width(), r.height())));
+                    tm.add(SystemClock.uptimeMillis());
+                    deliverShot(fr, tm, SystemClock.uptimeMillis() + 100, false);
+                }
+            });
+            return;
+        }
+        final int dur = Math.max(1000, Math.min(6000, ms));
+        if (fluid) {
+            // gravação do ecrã do Android (o Android pergunta), só desse bocado
+            shotRun++;
+            shotScreen = null;
+            final Bitmap old = sc;
+            shotH().post(new Runnable() { @Override public void run() { old.recycle(); } });
+            CaptureActivity.start(this, new int[]{r.left, r.top, r.width(), r.height()}, dur);
+            return;
+        }
+        showPill(r, dur);
+        final int run = shotRun;
+        final ArrayList<Bitmap> fr = new ArrayList<Bitmap>();
+        final ArrayList<Long> tm = new ArrayList<Long>();
+        final long start = SystemClock.uptimeMillis() + 400, end = start + dur;
+        final Runnable[] step = new Runnable[1];
+        step[0] = new Runnable() {
+            @Override public void run() {
+                if (run != shotRun) { for (Bitmap b : fr) b.recycle(); return; }
+                final long t0 = SystemClock.uptimeMillis();
+                if (t0 >= end || fr.size() >= 40) {
+                    if (fr.isEmpty()) { fr.add(CaptureService.fit(Bitmap.createBitmap(sc, r.left, r.top, r.width(), r.height()))); tm.add(start); }
+                    deliverShot(fr, tm, end, true);
+                    return;
+                }
+                shoot(new ShotCb() {
+                    @Override public void ok(Bitmap b) {
+                        try {
+                            if (b.getWidth() >= r.right && b.getHeight() >= r.bottom) {
+                                Bitmap c = CaptureService.fit(Bitmap.createBitmap(b, r.left, r.top, r.width(), r.height()));
+                                if (!fr.isEmpty() && fr.get(fr.size() - 1).sameAs(c)) c.recycle(); // igual à anterior
+                                else { fr.add(c); tm.add(t0); }
+                            }
+                        } catch (Exception ignored) {}
+                        b.recycle();
+                        shotH().postAtTime(step[0], t0 + 340);
+                    }
+                    @Override public void fail(int code) {
+                        shotH().postAtTime(step[0], SystemClock.uptimeMillis() + (code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT ? 60 : 340));
+                    }
+                });
+            }
+        };
+        shotH().postAtTime(step[0], start);
+    }
+
+    /** Grava as imagens e abre a app (corre na linha "shot"). */
+    void deliverShot(ArrayList<Bitmap> fr, ArrayList<Long> tm, long end, boolean wantAnim) {
+        final String json = CaptureService.deliverJson(this, fr, tm, end, wantAnim);
+        for (Bitmap b : fr) b.recycle();
+        ui.post(new Runnable() {
+            @Override public void run() {
+                captureEnded();
+                if (json == null) { toastUi("Não consegui guardar a captura."); return; }
+                CaptureService.openApp(BubbleService.this, json);
+            }
+        });
+    }
+
     final class CapBridge {
         @JavascriptInterface public String info() {
-            try { return new JSONObject().put("w", capW).put("h", capH).put("img", "c/cap/screen.jpg?t=" + System.currentTimeMillis()).toString(); }
+            try { return new JSONObject().put("w", capW).put("h", capH).put("shot", shotScreen != null).put("img", "c/cap/screen.jpg?t=" + System.currentTimeMillis()).toString(); }
             catch (Exception e) { return "{}"; }
         }
         @JavascriptInterface public void cancel() {
             ui.post(new Runnable() { @Override public void run() { cancelCapture(); } });
         }
-        @JavascriptInterface public void select(final int x, final int y, final int w, final int h, final boolean anim, final int ms) {
+        @JavascriptInterface public void select(final int x, final int y, final int w, final int h, final boolean anim, final int ms, final boolean fluid) {
             ui.post(new Runnable() {
                 @Override public void run() {
                     removeCapOverlay();
+                    if (shotScreen != null) { shotSelect(x, y, w, h, anim, ms, fluid); return; }
                     CaptureService c = CaptureService.inst;
                     if (c == null) { captureEnded(); return; }
                     c.begin(x, y, w, h, anim, ms);

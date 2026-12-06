@@ -2800,12 +2800,12 @@ function viewKeyboard() {
     <div class="hint" style="margin-bottom:10px">Viste um sticker nos comentários do TikTok (ou noutra app)? Guarda-o aqui, parado ou animado.</div>
     <ol class="steps" style="margin:0 0 12px">
       <li>No TikTok toca no botão <b>📸</b> (arrasta-o para o mudar de sítio). Noutras apps usa o botão <b>Guardar sticker</b> das definições rápidas (puxa a barra de cima › lápis ✏️ › arrasta-o para cima).</li>
-      <li>O Android pergunta se o StickTag pode gravar o ecrã: escolhe <b>Ecrã inteiro</b> e <b>Começar</b>.</li>
+      <li>O ecrã fica parado (sem perguntas, no Android 11 ou mais recente). Só a opção <b>✨ Mais fluido</b> dos animados faz o Android perguntar se pode gravar o ecrã: aí escolhe <b>Ecrã inteiro</b> e <b>Começar</b>.</li>
       <li>Toca no sticker (ou arrasta um quadrado à volta dele), escolhe <b>Parado</b> ou <b>Animado</b> e toca em <b>Guardar sticker</b>.</li>
       <li>A app abre: tiras o fundo, escolhes o pack e dás os emojis.</li></ol>
     <div class="opt" style="padding:6px 0"><div class="t"><b>Botão 📸 no TikTok</b><div class="small muted">Aparece só com o TikTok aberto.</div></div><button class="sw ${S.data.capBtn !== false ? 'on' : ''}" id="cbtn"></button></div>
     ${bs.sdk >= 33 ? '<button class="btn block" id="ctile" style="margin-top:8px">Pôr «Guardar sticker» nas definições rápidas</button>' : ''}
-    <div class="hint" style="margin-top:10px">${bs.enabled ? '' : '<b>Precisa da bolha ativada</b> (em cima). '}A gravação só dura enquanto escolhes o sticker e nada sai do telemóvel.</div>
+    <div class="hint" style="margin-top:10px">${bs.enabled ? '' : '<b>Precisa da bolha ativada</b> (em cima). '}Se ainda perguntar sempre, desliga e volta a ligar a bolha do StickTag nas definições de acessibilidade. Nada sai do telemóvel.</div>
   </div>`);
   cc.querySelector('#cbtn').onclick = e => {
     const val = !e.currentTarget.classList.contains('on');

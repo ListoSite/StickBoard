@@ -111,6 +111,15 @@ public class CaptureService extends Service {
             vd = mp.createVirtualDisplay("StickTag", W, H, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                     reader.getSurface(), null, bg);
         } catch (Exception e) { endAll("Não deu para gravar o ecrã."); return START_NOT_STICKY; }
+        final int[] pre = it.getIntArrayExtra("rect");
+        if (pre != null && pre.length == 4) {
+            // 7.0.2: o sticker já foi escolhido no print (sem pergunta): só grava esse bocado
+            final int pms = it.getIntExtra("ms", 3000);
+            ui.postDelayed(new Runnable() {
+                @Override public void run() { begin(pre[0], pre[1], pre[2], pre[3], true, pms); }
+            }, 900);
+            return START_NOT_STICKY;
+        }
         // espera que a janela «Começar a gravar?» desapareça
         bg.postDelayed(snap, 900);
         return START_NOT_STICKY;
@@ -243,7 +252,7 @@ public class CaptureService extends Service {
      * Animado: espera que o ecrã de escolha desapareça e grava esse bocado durante ms.
      */
     void begin(int x, int y, int w, int h, final boolean anim, int ms) {
-        if (ended || screen == null) return;
+        if (ended || (screen == null && !anim)) return;
         x = Math.max(0, Math.min(W - 2, x)); y = Math.max(0, Math.min(H - 2, y));
         w = Math.max(2, Math.min(W - x, w)); h = Math.max(2, Math.min(H - y, h));
         final Rect r = new Rect(x, y, x + w, y + h);
@@ -278,6 +287,7 @@ public class CaptureService extends Service {
                 recording = false;
                 if (frames.isEmpty()) {
                     // o ecrã não mudou nada desde que escolheste: usa a imagem congelada
+                    if (screen == null) { endAll("Não consegui gravar o sticker. Tenta outra vez."); return; }
                     frames.add(fit(Bitmap.createBitmap(screen, r.left, r.top, r.width(), r.height())));
                     times.add(recStart);
                 }
@@ -288,6 +298,17 @@ public class CaptureService extends Service {
 
     /** Grava as imagens em PNG e abre a app para tirares o fundo e escolheres o pack. */
     void finish(boolean wantAnim, long end, boolean recorded) {
+        final String json = deliverJson(this, frames, times, end, wantAnim);
+        ui.post(new Runnable() {
+            @Override public void run() {
+                endAll(json == null ? "Não consegui guardar a captura." : null);
+                if (json != null) openApp(CaptureService.this, json);
+            }
+        });
+    }
+
+    /** Grava as imagens (PNG) e devolve o JSON para a app, ou null se falhou. */
+    static String deliverJson(Context c, ArrayList<Bitmap> frames, ArrayList<Long> times, long end, boolean wantAnim) {
         try {
             JSONArray names = new JSONArray(), durs = new JSONArray();
             String base = "k" + Long.toString(System.currentTimeMillis(), 36);
@@ -297,7 +318,7 @@ public class CaptureService extends Service {
                 Bitmap f = frames.get(i);
                 fw = f.getWidth(); fh = f.getHeight();
                 String nm = base + "_" + i + ".png";
-                FileOutputStream o = new FileOutputStream(new File(capDir(this), nm));
+                FileOutputStream o = new FileOutputStream(new File(capDir(c), nm));
                 try { f.compress(Bitmap.CompressFormat.PNG, 100, o); } finally { o.close(); }
                 long t = times.get(i), t2 = i + 1 < n ? times.get(i + 1) : end;
                 names.put("cap/" + nm);
@@ -307,19 +328,16 @@ public class CaptureService extends Service {
             JSONObject o = new JSONObject();
             o.put("frames", names).put("durs", durs).put("anim", anim).put("w", fw).put("h", fh);
             if (wantAnim && n <= 1) o.put("note", "Não se mexeu durante a gravação, por isso ficou parado.");
-            final String json = o.toString();
-            ui.post(new Runnable() {
-                @Override public void run() {
-                    endAll(null);
-                    Context c = BubbleService.inst != null ? BubbleService.inst : CaptureService.this;
-                    Intent it = new Intent(c, MainActivity.class).setAction(MainActivity.ACTION_CAPTURED).putExtra("cap", json)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    try { c.startActivity(it); } catch (Exception e) { toast("Não consegui abrir o StickTag."); }
-                }
-            });
-        } catch (Exception e) {
-            ui.post(new Runnable() { @Override public void run() { endAll("Não consegui guardar a captura."); } });
-        }
+            return o.toString();
+        } catch (Exception e) { return null; }
+    }
+
+    /** Abre a app com a captura (tem de ser chamado na linha principal). */
+    static void openApp(Context fallback, String json) {
+        Context c = BubbleService.inst != null ? BubbleService.inst : fallback;
+        Intent it = new Intent(c, MainActivity.class).setAction(MainActivity.ACTION_CAPTURED).putExtra("cap", json)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { c.startActivity(it); } catch (Exception e) { Toast.makeText(c.getApplicationContext(), "Não consegui abrir o StickTag.", Toast.LENGTH_LONG).show(); }
     }
 
     void toast(final String msg) {

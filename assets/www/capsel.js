@@ -104,26 +104,31 @@
   const cv = $('#cv'), ctx = cv.getContext('2d');
   const msg = $('#msg'), hint = $('#hint'), okB = $('#ok');
   let info = {}, img = null, W = 0, H = 0, data = null;
+  try { info = JSON.parse(CB.info()); } catch (e) { info = {}; }
   let sel = null, view = { s: 1, ox: 0, oy: 0 }, dpr = 1;
   const store = { get(k, d) { try { const v = localStorage.getItem('cap.' + k); return v == null ? d : v; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('cap.' + k, String(v)); } catch (e) {} } };
-  let mode = +store.get('mode', 1), dur = +store.get('dur', 3000);
+  let mode = +store.get('mode', 1), dur = +store.get('dur', 3000), fluid = store.get('fluid', '0') === '1';
 
   function marks() {
     document.querySelectorAll('#mode button').forEach(b => b.classList.toggle('on', +b.dataset.m === mode));
     document.querySelectorAll('#durs button').forEach(b => b.classList.toggle('on', +b.dataset.d === dur));
     $('#durs').classList.toggle('hidden', mode !== 1);
+    // «Mais fluido» só faz sentido quando o print foi tirado sem pergunta (3 imagens por segundo)
+    $('#fluidRow').classList.toggle('hidden', mode !== 1 || !info.shot);
+    $('#fluid').checked = fluid;
     okB.disabled = !sel;
     layout();
   }
   document.querySelectorAll('#mode button').forEach(b => b.onclick = () => { mode = +b.dataset.m; store.set('mode', mode); marks(); });
   document.querySelectorAll('#durs button').forEach(b => b.onclick = () => { dur = +b.dataset.d; store.set('dur', dur); marks(); });
+  $('#fluid').onchange = e => { fluid = e.target.checked; store.set('fluid', fluid ? 1 : 0); };
   $('#cancel').onclick = () => CB.cancel();
   okB.onclick = () => {
     if (!sel) return;
     okB.disabled = true;
     hint.textContent = mode === 1 ? 'A gravar… não mexas no ecrã.' : 'A guardar…';
-    CB.select(Math.round(sel.x), Math.round(sel.y), Math.round(sel.w), Math.round(sel.h), mode === 1, dur);
+    CB.select(Math.round(sel.x), Math.round(sel.y), Math.round(sel.w), Math.round(sel.h), mode === 1, dur, !!(info.shot && fluid && mode === 1));
   };
 
   function layout() {
@@ -225,7 +230,6 @@
   cv.addEventListener('pointercancel', () => { act = null; });
   addEventListener('resize', layout);
 
-  try { info = JSON.parse(CB.info()); } catch (e) { info = {}; }
   img = new Image();
   img.onload = () => { W = img.naturalWidth; H = img.naturalHeight; msg.classList.add('hidden'); marks(); };
   img.onerror = () => { msg.textContent = 'Não consegui abrir a imagem do ecrã.'; };

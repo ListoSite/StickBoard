@@ -18,6 +18,12 @@ public class CaptureTile extends TileService {
 
     @Override
     public void onClick() {
+        BubbleService b = BubbleService.inst;
+        if (b != null && Build.VERSION.SDK_INT >= 30) {
+            // 7.0.2: print da acessibilidade (sem pergunta); a bolha fecha a barra das notificações
+            b.startCapture(true);
+            return;
+        }
         Intent it;
         if (BubbleService.inst == null) {
             // sem a bolha (acessibilidade) não há ecrã de escolha: abre a app a explicar
