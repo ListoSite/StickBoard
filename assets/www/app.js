@@ -1500,7 +1500,7 @@ function openAnimCreator(packId, media, opts = {}) {
         st.dur = t; srcW = frames[0].c.width; srcH = frames[0].c.height;
       }
       }
-      st.len = Math.min(3, st.dur); 
+      st.len = media.frames ? Math.min(st.dur, 8, 120 / st.fps) : Math.min(3, st.dur); // capturas: a volta inteira
       $('#ss', sheet).max = Math.max(0, st.dur - 0.3);
       $('#sl', sheet).max = Math.max(0.5, Math.min(8, st.dur, 120 / st.fps));
       $('#sl', sheet).value = st.len;
@@ -1621,7 +1621,9 @@ function openAnimCreator(packId, media, opts = {}) {
       for (const [q, step] of tries) {
         busy(`A criar o sticker (qualidade ${q})…`);
         const fr = [];
-        for (let i = 0; i < raw.length; i += step) fr.push({ data: raw[i], duration: Math.round(1000 / fps * step), config: { lossless: 0, quality: q } });
+        // capturas: as imagens dividem a duração certa (a volta da animação fecha sem salto)
+        const fdur = media.frames ? st.len * 1000 / n : 1000 / fps;
+        for (let i = 0; i < raw.length; i += step) fr.push({ data: raw[i], duration: Math.round(fdur * step), config: { lossless: 0, quality: q } });
         out = await mod.encodeAnimation(512, 512, true, fr);
         if (out && out.length <= 490 * 1024) break;
       }
@@ -1676,11 +1678,22 @@ async function openCaptured(cap) {
   const durs = raw.map((_, i) => Math.max(20, +(cap.durs || [])[i] || 100));
   const anim = !!cap.anim && raw.length > 1;
   const bg = CapCut.bgOf(raw[0].data, w, h);
-  const st = { on: bg.share >= 0.25, tol: 30 };
-  const secs = (durs.reduce((a, b) => a + b, 0) / 1000).toFixed(1).replace('.', ',');
+  // 7.0.3: o fim da animação (os stickers repetem-se em loop)
+  let loop = null;
+  if (anim) {
+    try {
+      const times = []; let t = 0;
+      for (const d of durs) { times.push(t); t += d; }
+      loop = CapCut.findLoop(raw.map(r => CapCut.thumbOf(r.data, w, h)), times, t);
+    } catch (e) { loop = null; }
+  }
+  const st = { on: bg.share >= 0.25, tol: 30, loop: !!loop };
+  const fmtS = ms => (ms / 1000).toFixed(1).replace('.', ',');
+  const secs = fmtS(durs.reduce((a, b) => a + b, 0));
   const sheet = el(`<div class="sheet"><div class="hd"><h3>Sticker do ecrã</h3><button class="iconbtn" id="x">${ICON.close}</button></div><div class="bd">
     <div style="display:grid;place-items:center"><canvas id="pv" width="512" height="512" style="width:min(260px,70vw);height:min(260px,70vw);border-radius:16px;background-color:#1c2028;background-image:linear-gradient(45deg,#232832 25%,transparent 25%,transparent 75%,#232832 75%),linear-gradient(45deg,#232832 25%,transparent 25%,transparent 75%,#232832 75%);background-size:20px 20px;background-position:0 0,10px 10px"></canvas></div>
-    <div class="hint" style="text-align:center;margin:8px 0 10px">${anim ? `🎞 Animado · ${raw.length} imagens · ${secs} s` : '🖼 Parado'}${cap.note ? '<br>' + esc(cap.note) : ''}</div>
+    <div class="hint" id="cinf" style="text-align:center;margin:8px 0 10px"></div>
+    ${loop ? `<div class="opt" style="padding:4px 2px 8px"><div class="t"><b>🔁 Cortar no fim da animação</b><div class="small muted">Encontrei o fim sozinho: uma volta dura ${fmtS(loop.P)} s. Assim repete sem saltos.</div></div><button class="sw ${st.loop ? 'on' : ''}" id="lpsw"></button></div>` : ''}
     <div class="opt" style="padding:4px 2px 8px"><div class="t"><b>Tirar o fundo</b><div class="small muted">Apaga a cor à volta do sticker (por exemplo o fundo dos comentários).</div></div><button class="sw ${st.on ? 'on' : ''}" id="bgsw"></button></div>
     <label class="field" id="tolf"><span>Quanto apagar</span><input type="range" id="tol" min="6" max="90" value="${st.tol}" style="width:100%"></label>
     <button class="btn primary block" id="go">Escolher o pack e continuar</button>
@@ -1692,8 +1705,14 @@ async function openCaptured(cap) {
   const pv = $('#pv', sheet), pctx = pv.getContext('2d');
   const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h;
   const tctx = tmp.getContext('2d');
+  let useDurs = durs;
   function process() {
-    const imgs = raw.map(r => new ImageData(new Uint8ClampedArray(r.data), w, h));
+    const src = st.loop && loop ? loop.order.map(i => raw[i]) : raw;
+    useDurs = st.loop && loop ? loop.durs : durs;
+    $('#cinf', sheet).innerHTML = (anim ? `🎞 Animado · ${src.length} imagens · ${fmtS(useDurs.reduce((a, b) => a + b, 0))} s${st.loop && loop ? ' (uma volta)' : ''}` : '🖼 Parado')
+      + (anim && !loop && cap.durs && raw.length > 3 ? '<br>Não encontrei o fim da animação: escolhe o bocado no passo seguinte.' : '')
+      + (cap.note ? '<br>' + esc(cap.note) : '');
+    const imgs = src.map(r => new ImageData(new Uint8ClampedArray(r.data), w, h));
     if (st.on) imgs.forEach(im => CapCut.cut(im.data, w, h, bg.c, st.tol));
     const b = CapCut.bbox(imgs, w, h) || { x: 0, y: 0, w, h };
     // quadrado com uma margem pequena, para o criador mostrar o sticker inteiro
@@ -1711,12 +1730,14 @@ async function openCaptured(cap) {
     idx = idx % out.length;
     pctx.clearRect(0, 0, 512, 512);
     pctx.drawImage(out[idx], 0, 0, 512, 512);
-    if (out.length > 1) timer = setTimeout(() => { idx++; show(); }, durs[idx] || 100);
+    if (out.length > 1) timer = setTimeout(() => { idx++; show(); }, useDurs[idx] || 100);
   }
   const redo = () => { clearTimeout(timer); process(); show(); };
   let deb = null;
   $('#tol', sheet).oninput = e => { st.tol = +e.target.value; clearTimeout(deb); deb = setTimeout(redo, 180); };
   $('#bgsw', sheet).onclick = e => { st.on = !st.on; e.currentTarget.classList.toggle('on', st.on); redo(); };
+  const lpsw = $('#lpsw', sheet);
+  if (lpsw) lpsw.onclick = e => { st.loop = !st.loop; e.currentTarget.classList.toggle('on', st.loop); idx = 0; redo(); };
   $('#go', sheet).onclick = async () => {
     const pid = await choosePack('Para que pack vai o sticker?');
     if (!pid) return;
@@ -1729,7 +1750,8 @@ async function openCaptured(cap) {
     const list = out;
     closeOverlay(ov);
     const onSaved = () => { toast(`Guardado em «${p.name}» ✓`, 1800); render(); };
-    if (anim) openAnimCreator(pid, { mime: 'image/frames', frames: list.map((c, i) => ({ c, d: durs[i] / 1000 })) }, { edit: true, onSaved });
+    const dl = useDurs;
+    if (anim) openAnimCreator(pid, { mime: 'image/frames', frames: list.map((c, i) => ({ c, d: dl[i] / 1000 })) }, { edit: true, onSaved });
     else openCreator(pid, list[0].toDataURL('image/png'), { edit: true, onSaved });
   };
   redo();

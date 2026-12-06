@@ -869,7 +869,8 @@ public class BubbleService extends AccessibilityService {
             });
             return;
         }
-        final int dur = Math.max(1000, Math.min(6000, ms));
+        // 7.0.3: Auto (ms = 0) grava mais tempo para a app encontrar o fim da animação
+        final int dur = ms <= 0 ? (fluid ? 4500 : 7000) : Math.max(1000, Math.min(7000, ms));
         if (fluid) {
             // gravação do ecrã do Android (o Android pergunta), só desse bocado
             shotRun++;
@@ -904,7 +905,8 @@ public class BubbleService extends AccessibilityService {
                             }
                         } catch (Exception ignored) {}
                         b.recycle();
-                        shotH().postAtTime(step[0], t0 + 340);
+                        // intervalos irregulares (340–540 ms): assim a app não confunde o ciclo da animação
+                        shotH().postAtTime(step[0], t0 + 340 + (long) (Math.random() * 200));
                     }
                     @Override public void fail(int code) {
                         shotH().postAtTime(step[0], SystemClock.uptimeMillis() + (code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT ? 60 : 340));

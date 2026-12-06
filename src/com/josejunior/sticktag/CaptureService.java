@@ -45,7 +45,7 @@ public class CaptureService extends Service {
     static final String CH = "capture";
     /** Lado máximo de cada imagem guardada (o sticker final tem 512×512). */
     static final int MAX_SIDE = 512;
-    static final int MAX_FRAMES = 80;
+    static final int MAX_FRAMES = 120;
 
     final Handler ui = new Handler(Looper.getMainLooper());
     final Object lock = new Object();
@@ -214,7 +214,7 @@ public class CaptureService extends Service {
     void sample(Image img, boolean force) {
         long now = SystemClock.uptimeMillis();
         if (!force && (now < recStart || now > recEnd)) return;
-        if (!force && lastSample > 0 && now - lastSample < 60) return; // no máximo ~16 imagens por segundo
+        if (!force && lastSample > 0 && now - lastSample < 30) return; // 7.0.3: apanha todas as mudanças (até ~33 por segundo)
         if (frames.size() >= MAX_FRAMES) return;
         Image.Plane p = img.getPlanes()[0];
         ByteBuffer buf = p.getBuffer();
@@ -267,7 +267,7 @@ public class CaptureService extends Service {
             });
             return;
         }
-        final int dur = Math.max(1000, Math.min(6000, ms));
+        final int dur = ms <= 0 ? 4500 : Math.max(1000, Math.min(7000, ms)); // 0 = Auto
         final BubbleService b = BubbleService.inst;
         if (b != null) b.showPill(r, dur);
         bg.postDelayed(new Runnable() {

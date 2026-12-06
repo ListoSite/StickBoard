@@ -108,7 +108,7 @@
   let sel = null, view = { s: 1, ox: 0, oy: 0 }, dpr = 1;
   const store = { get(k, d) { try { const v = localStorage.getItem('cap.' + k); return v == null ? d : v; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('cap.' + k, String(v)); } catch (e) {} } };
-  let mode = +store.get('mode', 1), dur = +store.get('dur', 3000), fluid = store.get('fluid', '0') === '1';
+  let mode = +store.get('mode', 1), dur = +store.get('dur2', 0), fluid = store.get('fluid', '0') === '1';
 
   function marks() {
     document.querySelectorAll('#mode button').forEach(b => b.classList.toggle('on', +b.dataset.m === mode));
@@ -121,13 +121,13 @@
     layout();
   }
   document.querySelectorAll('#mode button').forEach(b => b.onclick = () => { mode = +b.dataset.m; store.set('mode', mode); marks(); });
-  document.querySelectorAll('#durs button').forEach(b => b.onclick = () => { dur = +b.dataset.d; store.set('dur', dur); marks(); });
+  document.querySelectorAll('#durs button').forEach(b => b.onclick = () => { dur = +b.dataset.d; store.set('dur2', dur); marks(); });
   $('#fluid').onchange = e => { fluid = e.target.checked; store.set('fluid', fluid ? 1 : 0); };
   $('#cancel').onclick = () => CB.cancel();
   okB.onclick = () => {
     if (!sel) return;
     okB.disabled = true;
-    hint.textContent = mode === 1 ? 'A gravar… não mexas no ecrã.' : 'A guardar…';
+    hint.textContent = mode === 1 ? (dur ? 'A gravar… não mexas no ecrã.' : 'A gravar… não mexas no ecrã: a app encontra o fim da animação.') : 'A guardar…';
     CB.select(Math.round(sel.x), Math.round(sel.y), Math.round(sel.w), Math.round(sel.h), mode === 1, dur, !!(info.shot && fluid && mode === 1));
   };
 
