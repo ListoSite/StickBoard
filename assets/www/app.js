@@ -502,8 +502,7 @@ const fgrpEl = x => el(`<div class="fgrp"><span>${esc(x.hdr)}</span><small>${x.n
 const MISS = [
   ['noemo', '😶', 'Sem emoji', 'sem emoji', s => !(s.emojis && s.emojis.length)],
   ['nowords', '✍️', 'Sem palavras', 'sem palavras', s => !(s.words && s.words.length)],
-  ['nosug', '🚫', 'Sem emoji nem palavras', 'sem emoji nem palavras (não aparecem nas sugestões)', s => !(s.emojis && s.emojis.length) && !(s.words && s.words.length)],
-  ['nosnd', '🔇', 'Falta o som', 'que tinham som no WhatsApp mas ainda sem som aqui', s => !!s.snd && !s.sound]
+  ['nosug', '🚫', 'Sem emoji nem palavras', 'sem emoji nem palavras (não aparecem nas sugestões)', s => !(s.emojis && s.emojis.length) && !(s.words && s.words.length)]
 ];
 const missOf = k => MISS.find(m => m[0] === k);
 function missCounts(p) {
@@ -946,7 +945,7 @@ function viewPack() {
   acts.querySelector('#ig').onclick = () => pick(false);
   v.appendChild(acts);
   // 7.1: stickers que tinham som no WhatsApp mas ainda não têm o som na app
-  const noSnd = visible(p).filter(x => x.snd && !x.sound).length, withSnd = visible(p).filter(x => x.sound).length;
+  const noSnd = 0, withSnd = visible(p).filter(x => x.sound).length;
   if (noSnd || withSnd) v.appendChild(el(`<div class="note" style="margin-top:10px">${withSnd ? `🔊 ${withSnd} com som${isKb(p) ? ' (guardado na app; para sair com som no WhatsApp, usa «📲 Ajustar para o WhatsApp» na folha do som)' : ' — no WhatsApp, manda-os pelo separador de stickers do WhatsApp'}.` : ''}${noSnd && withSnd ? '<br>' : ''}${noSnd ? `🔇 ${noSnd} ${noSnd > 1 ? 'tinham' : 'tinha'} som no WhatsApp e ainda sem som aqui. Junta os sons originais de uma vez: a app encontra o sticker certo pelo código.` : ''}${noSnd ? '<button class="btn block" id="msnd" style="margin-top:8px">🔊 Juntar sons (.opus ou .zip)</button>' : ''}</div>`));
   const msnd = v.querySelector('#msnd'); if (msnd) msnd.onclick = matchSounds;
   if (!n) v.appendChild(el(`<div class="hint" style="margin-top:12px">“Do WhatsApp” abre a pasta onde o WhatsApp guarda os stickers que recebeste (Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers). Também podes partilhar imagens de outra app diretamente para o StickTag.</div>`));
@@ -1450,7 +1449,7 @@ function openEditor(packId, idx) {
       <div class="sugbox" id="wsug"></div>
       <div class="hint" style="margin-top:6px">Quando escreveres uma destas palavras, o teclado de stickers sugere este sticker. As palavras dos emojis também contam.</div>
       ${learnBlock(s)}
-      <div class="row" style="margin-top:16px;flex-wrap:wrap"><button class="btn sm" id="fv">${s.fav ? '⭐ Favorito' : '☆ Favorito'}</button><button class="btn sm" id="gl">💾 Galeria</button><button class="btn sm" id="cv">${p.cover === s.f ? '★ É a capa' : '☆ Capa'}</button><button class="btn sm" id="mv">Mover</button><button class="btn sm" id="sndb">${s.sound ? '🔊 Som' : s.snd ? '🔇 Juntar o som' : '🔊 Som'}</button>${p.adult ? '' : `<button class="btn sm ${s.adult ? 'a18on' : ''}" id="a18">${s.adult ? '🔞 É +18' : '🔞 +18'}</button>`}${(s.anim || p.animated) && !s.sndKeep ? '<button class="btn sm" id="smo">✨ Suavizar</button>' : ''}<button class="btn sm danger" id="dl">Apagar</button></div>`;
+      <div class="edacts"><button class="btn sm" id="fv">${s.fav ? '⭐ Favorito' : '☆ Favorito'}</button><button class="btn sm" id="gl">💾 Galeria</button><button class="btn sm" id="cv">${p.cover === s.f ? '★ É a capa' : '☆ Capa'}</button><button class="btn sm" id="mv">Mover</button>${s.sound ? '<button class="btn sm" id="sndb">🔊 Som</button>' : ''}${p.adult ? '' : `<button class="btn sm ${s.adult ? 'a18on' : ''}" id="a18">${s.adult ? '🔞 É +18' : '🔞 +18'}</button>`}${(s.anim || p.animated) && !s.sndKeep ? '<button class="btn sm" id="smo">✨ Suavizar</button>' : ''}<button class="btn sm danger" id="dl">Apagar</button></div>`;
     $$('#lw .lchip', bd).forEach(b => b.onclick = async () => {
       const w = b.dataset.w;
       const r = await dialog({ title: `«${w}»`, html: '<div class="hint">O teclado aprendeu esta palavra contigo para este sticker.</div>', buttons: [{ label: 'Tornar palavra fixa', value: 'fix' }, { label: 'Esquecer', cls: 'danger', value: 'forget' }, { label: 'Fechar', cls: 'ghost', value: null }] });
@@ -1499,7 +1498,7 @@ function openEditor(packId, idx) {
     if (!s.hidden) specialSection(() => ({ p: p.id, f: cur().f }), () => p.id, spw);
     $('#cv', bd).onclick = () => { p.cover = s.f; commit(); drawAll(); toast('Capa do pack atualizada'); };
     $('#mv', bd).onclick = async () => { const ok = await moveStickers(p, [s.f]); if (ok) closeOverlay(ov); };
-    $('#sndb', bd).onclick = () => openSoundSheet(p.id, cur().f, null, () => {
+    const sndb = $('#sndb', bd); if (sndb) sndb.onclick = () => openSoundSheet(p.id, cur().f, null, () => {
       // volta ao editor com o sticker atualizado (o som pode ter mudado ou o sticker ter saído do pack)
       if (!sheet.isConnected) return;
       const f = cur().f; p = packOf(packId);
@@ -1603,28 +1602,13 @@ function openSoundSheet(packId, file, given, onDone) {
         <div style="flex:1">${s.sound
           ? `<b>🔊 Tem som</b> <span class="small muted">${fmtS((s.soundMs || 0) / 1000)} s · ${s.soundFmt === 'm4a' ? 'AAC' : 'Opus'} · ${s.soundKB || 1} KB</span>
              <div class="row" style="margin-top:8px;gap:8px"><button class="btn sm" id="pc">▶ Ouvir</button><button class="btn sm danger" id="rm">Tirar o som</button></div>`
-          : s.snd ? `<b>🔇 Falta o som</b><div class="hint">Este sticker tinha som no WhatsApp, mas o som não vem no ficheiro. Junta-o aqui.</div>`
-          : `<b>Sem som</b><div class="hint">Junta um som a este sticker (até 10 segundos).</div>`}</div>
+          : `<b>Sem som</b>`}</div>
       </div>
       <div class="note" style="margin-top:12px">${kb
         ? 'Este pack é só do teclado: o som fica guardado na app. Para o WhatsApp o mandar com som, o sticker tem de estar num pack do WhatsApp.'
-        : 'Pack do WhatsApp: depois de guardares, o WhatsApp atualiza o pack e o sticker passa a ter som quando o mandas pelo separador de stickers do WhatsApp (precisa do WhatsApp 2.26.48.10 ou mais recente). O teclado do StickTag também tenta mandá-lo com som (teste).'}</div>
+        : 'Pack do WhatsApp: o som toca quando mandas o sticker pelo separador de stickers do WhatsApp. O teclado do StickTag também tenta mandá-lo com som.'}</div>
       ${kb ? '<button class="btn block" id="adj" style="margin-top:8px">📲 Ajustar para o WhatsApp</button>' : ''}
-      <div class="sec" style="margin-top:16px">${s.sound ? 'Trocar o som' : 'De onde vem o som?'}</div>
-      <div style="display:grid;grid-template-columns:minmax(0,1fr);gap:8px">
-        ${s.snd ? '<button class="btn block primary" id="ms">🔎 Procurar o som original (.opus ou .zip)</button>' : ''}
-        <button class="btn block" id="pf">📁 Áudio ou vídeo do telemóvel</button>
-        <button class="btn block" id="mc">${st.rec ? `⏹ Parar (${st.recS} s)` : '🎤 Gravar com o microfone'}</button>
-        <button class="btn block" id="cp">🎧 Apanhar o som do WhatsApp (teste)</button>
-      </div>
-      <div class="hint" style="margin-top:6px">«Apanhar o som do WhatsApp»: o Android pergunta se pode gravar o ecrã (escolhe «Ecrã inteiro»), o WhatsApp abre e tens 12 segundos para tocar no sticker com som. Se ficar em silêncio, o WhatsApp não deixa: usa o microfone com o som do telemóvel alto.</div>
-      <div id="ed" style="${st.ab ? '' : 'display:none'};margin-top:16px">
-        <div class="sec">Escolhe o bocado</div>
-        <canvas id="wv" width="600" height="90" style="width:100%;height:90px;border-radius:10px;background:#1c2028"></canvas>
-        <label class="field"><span id="lst">Começa em ${fmtS(st.sel.start)} s</span><input type="range" id="ss" min="0" max="${st.ab ? st.ab.duration.toFixed(2) : 1}" step="0.05" value="${st.sel.start}" style="width:100%"></label>
-        <label class="field"><span id="lln">Duração ${fmtS(st.sel.len)} s (máx. 10)</span><input type="range" id="sl" min="0.3" max="10" step="0.05" value="${st.sel.len}" style="width:100%"></label>
-        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px"><button class="btn block" id="pl">▶ Ouvir</button><button class="btn block primary" id="sv">Guardar som</button></div>
-      </div>`;
+`;
     const pc = $('#pc', bd);
     if (pc) pc.onclick = async () => { try { const ab = await sndDecode(`f/${encodeURIComponent(p.id)}/${encodeURIComponent(s.sound)}?v=${s.soundV || 0}`); sndPlayBuf(ab); } catch (e) { toast('Não consegui tocar o som'); } };
     const rm = $('#rm', bd);
@@ -1635,14 +1619,7 @@ function openSoundSheet(packId, file, given, onDone) {
       S.data = r; draw();
     };
     const adj = $('#adj', bd); if (adj) adj.onclick = () => adjustForWa(p, s);
-    $('#pf', bd).onclick = () => A.pickSound();
-    $('#mc', bd).onclick = micToggle;
-    const ms = $('#ms', bd); if (ms) ms.onclick = matchSounds;
-    $('#cp', bd).onclick = () => {
-      let r = {}; try { r = JSON.parse(A.soundCapture(p.id, s.f)); } catch (e) {}
-      if (r.error) toast(r.error);
-    };
-    if (st.ab) {
+    if (false) {
       const wv = $('#wv', bd), ss = $('#ss', bd), sl = $('#sl', bd);
       const upd = () => {
         st.sel.start = Math.min(+ss.value, Math.max(0, st.ab.duration - 0.3));

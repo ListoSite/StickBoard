@@ -699,3 +699,7 @@ html,body{background:var(--bg);-webkit-font-smoothing:antialiased}
 .row > .btn{min-width:0}
 .sheet .bd{overflow-x:hidden}
 @media (max-width:370px){.btn{padding-left:14px;padding-right:14px}.btn.sm{padding-left:10px;padding-right:10px}}
+/* 7.4: botões do editor do sticker arrumados em grelha (texto sempre legível) */
+.edacts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px}
+.edacts .btn{white-space:normal;height:auto;min-height:40px;padding:6px 6px;line-height:1.15;text-align:center;font-size:13px;min-width:0}
+@media (max-width:340px){.edacts{grid-template-columns:repeat(2,minmax(0,1fr))}}
