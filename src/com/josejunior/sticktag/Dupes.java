@@ -163,6 +163,28 @@ public final class Dupes {
     interface Progress { void on(int done, int total); }
 
     /** Impressões de todos os stickers da app (calcula as que faltam). */
+    /** 7.3: como appItems, mas só com os resumos já calculados (rápido; usado durante a importação). */
+    static List<Item> appItemsCached(Context c) {
+        JSONObject data = Store.load(c);
+        JSONObject cache = loadCache(c);
+        List<Item> out = new ArrayList<Item>();
+        JSONArray ps = data.optJSONArray("packs");
+        if (ps != null) for (int i = 0; i < ps.length(); i++) {
+            JSONObject p = ps.optJSONObject(i);
+            JSONArray st = p.optJSONArray("stickers");
+            for (int k = 0; st != null && k < st.length(); k++) {
+                JSONObject s = st.optJSONObject(k);
+                String hs = cache.optString(p.optString("id") + "/" + s.optString("f"), null);
+                if (hs == null) continue;
+                Item it = new Item();
+                it.pack = p.optString("id"); it.file = s.optString("f"); it.h = parse(hs);
+                it.anim = s.optBoolean("anim") || p.optBoolean("animated");
+                if (it.h != null) out.add(it);
+            }
+        }
+        return out;
+    }
+
     static List<Item> appItems(Context c, Progress pr) {
         JSONObject data = Store.load(c);
         JSONObject cache = loadCache(c);

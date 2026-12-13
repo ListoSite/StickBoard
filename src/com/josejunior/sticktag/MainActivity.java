@@ -379,6 +379,18 @@ public class MainActivity extends Activity {
     void importUris(final String packId, final List<Uri> uris, final boolean hidden) {
         exec.execute(new Runnable() {
             @Override public void run() {
+                // 7.3: nunca deixa a janela «A importar» presa: qualquer falha grave (ex.: falta de memória) acaba com uma resposta
+                try { importRun(packId, uris, hidden); }
+                catch (Throwable t) {
+                    js("onImported", "{\"packId\":" + JSONObject.quote(packId) + ",\"added\":[],\"errors\":[{\"name\":\"?\",\"error\":\"a importação falhou (" + (t instanceof OutOfMemoryError ? "sem memória" : "erro inesperado") + ")\"}],\"notes\":[]}");
+                }
+            }
+        });
+    }
+
+    void importRun(final String packId, final List<Uri> uris, final boolean hidden) {
+        {
+            {
                 JSONArray added = new JSONArray(), errors = new JSONArray(), notes = new JSONArray(), okUris = new JSONArray();
                 List<Dupes.Item> app = null;
                 java.util.HashMap<String, String> hashes = new java.util.HashMap<String, String>();
@@ -425,7 +437,8 @@ public class MainActivity extends Activity {
                         if (hidden) continue;
                         // já tinhas um igual?
                         try {
-                            if (app == null) app = Dupes.appItems(MainActivity.this, null);
+                            // 7.3: só os resumos já guardados (calcular os de milhares de stickers aqui deixava «1 de 1» parado muito tempo)
+                            if (app == null) app = Dupes.appItemsCached(MainActivity.this);
                             String hs = Dupes.hashFile(new File(Store.packDir(MainActivity.this, packId), r.file));
                             if (hs != null) hashes.put(packId + "/" + r.file, hs);
                             Dupes.Item twin = hs == null ? null : Dupes.sameAs(app, hs, packId, r.file);
@@ -435,8 +448,8 @@ public class MainActivity extends Activity {
                             }
                             if (hs != null) { Dupes.Item me = new Dupes.Item(); me.pack = packId; me.file = r.file; me.h = Dupes.parse(hs); app.add(me); }
                         } catch (Exception ignored) {}
-                    } catch (Exception e) {
-                        try { errors.put(new JSONObject().put("name", "?").put("error", "erro inesperado")); } catch (JSONException ignored) {}
+                    } catch (Throwable e) {
+                        try { errors.put(new JSONObject().put("name", Importer.displayName(MainActivity.this, u)).put("error", e instanceof OutOfMemoryError ? "o ficheiro é grande demais para a memória" : "erro inesperado")); } catch (Exception ignored) {}
                     }
                 }
                 flushStickers(packId, pending);
@@ -449,7 +462,7 @@ public class MainActivity extends Activity {
                     js("onImported", res.toString());
                 } catch (JSONException ignored) {}
             }
-        });
+        }
     }
 
     /** Junta de uma vez os stickers que estão à espera ao pack (um só load/sync/save). */

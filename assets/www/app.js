@@ -498,6 +498,108 @@ function folderTools(count, after) {
 }
 const fgrpEl = x => el(`<div class="fgrp"><span>${esc(x.hdr)}</span><small>${x.n}</small></div>`);
 
+/* ---------- 7.3: mostrar só os stickers a que falta alguma coisa ---------- */
+const MISS = [
+  ['noemo', '😶', 'Sem emoji', 'sem emoji', s => !(s.emojis && s.emojis.length)],
+  ['nowords', '✍️', 'Sem palavras', 'sem palavras', s => !(s.words && s.words.length)],
+  ['nosug', '🚫', 'Sem emoji nem palavras', 'sem emoji nem palavras (não aparecem nas sugestões)', s => !(s.emojis && s.emojis.length) && !(s.words && s.words.length)],
+  ['nosnd', '🔇', 'Falta o som', 'que tinham som no WhatsApp mas ainda sem som aqui', s => !!s.snd && !s.sound]
+];
+const missOf = k => MISS.find(m => m[0] === k);
+function missCounts(p) {
+  const v = visible(p), out = {};
+  MISS.forEach(m => { out[m[0]] = v.filter(m[4]).length; });
+  return out;
+}
+function setMiss(p, k) { S.pmiss = S.pmiss || {}; S.pmiss[p.id] = S.pmiss[p.id] === k ? null : k; S.sel = null; render(); setTimeout(() => { const g = document.querySelector('.missban') || document.querySelector('.grid'); if (g) g.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 30); }
+function missRow(p) {
+  const c = missCounts(p), cur = S.pmiss && S.pmiss[p.id];
+  const list = MISS.filter(m => c[m[0]] > 0 && (m[0] !== 'nosug' || isKb(p)) && !(m[0] === 'nowords' && !isKb(p)));
+  if (!list.length) return null;
+  const row = el(`<div class="missrow"><div class="missh">Encontra o que falta</div><div class="misspills">${list.map(m => `<button class="misspill ${cur === m[0] ? 'on' : ''}" data-m="${m[0]}"><span class="mi emo">${m[1]}</span><span class="ml">${esc(m[2])}</span><b>${c[m[0]]}</b></button>`).join('')}</div></div>`);
+  $$('[data-m]', row).forEach(b => b.onclick = e => { e.stopPropagation(); setMiss(p, b.dataset.m); });
+  return row;
+}
+
+/* ---------- 7.3: ordem dos stickers dentro de um pack (a mesma escolha para todos os packs) ---------- */
+const PSORTS = [
+  ['pack', 'Ordem', 'Ordem do pack', 'Como estão guardados no pack'],
+  ['new', 'Data', 'Mais recentes', 'Guardados há menos tempo primeiro'], ['old', 'Data', 'Mais antigos', 'Guardados há mais tempo primeiro'],
+  ['used', 'Uso', 'Usados há pouco', 'Os que mandaste há menos tempo'], ['most', 'Uso', 'Mais usados', 'Os que mandas mais vezes'],
+  ['az', 'Palavras', 'Palavras A–Z', 'Pela primeira palavra, de A a Z'], ['za', 'Palavras', 'Palavras Z–A', 'Pela primeira palavra, de Z a A'],
+  ['emoji', 'Emojis', 'Por emoji', 'Juntos pelo primeiro emoji (os mais comuns primeiro)'], ['noemo', 'Emojis', 'Sem emoji primeiro', 'Os que ainda não têm emoji primeiro'],
+  ['anim', 'Tipo', 'Animados primeiro', 'Os animados primeiro'], ['sound', 'Tipo', 'Com som primeiro', 'Os que têm som (🔊) primeiro'], ['fav', 'Tipo', 'Favoritos primeiro', 'Os favoritos do teclado (⭐) primeiro']
+];
+const PSORT_IC = { Ordem: '📌', Data: '📅', Uso: '🔥', Palavras: '🔤', Emojis: '😀', Tipo: '🏷️' };
+function psort() { try { return localStorage.getItem('psort') || 'pack'; } catch (e) { return 'pack'; } }
+function openPackSortSheet(curKey, after) {
+  const groups = [];
+  PSORTS.forEach(o => { let g = groups.find(x => x.name === o[1]); if (!g) groups.push(g = { name: o[1], items: [] }); g.items.push(o); });
+  const sheet = el(`<div class="sheet"><div class="hd"><h3>Ordenar os stickers</h3><button class="iconbtn" id="x">${ICON.close}</button></div><div class="bd">
+    ${groups.map(g => `<div class="sortg"><div class="sortgh">${PSORT_IC[g.name] || ''} ${esc(g.name)}</div>${g.items.map(o => `<button class="sortr ${o[0] === curKey ? 'on' : ''}" data-k="${o[0]}"><span>${esc(o[3])}</span><i></i></button>`).join('')}</div>`).join('')}
+    <div class="hint" style="margin-top:12px">A ordem só muda a forma como vês os stickers na app; o pack e o WhatsApp ficam iguais. Vale para todos os packs.</div>
+  </div></div>`);
+  const ov = openOverlay(sheet);
+  $('#x', sheet).onclick = () => closeOverlay(ov);
+  $$('.sortr', sheet).forEach(b => b.onclick = () => {
+    try { localStorage.setItem('psort', b.dataset.k); } catch (e) {}
+    closeOverlay(ov); (after || render)();
+  });
+}
+/** Quando o sticker foi guardado: a app põe a hora no nome (s + data em base 36). Sem isso, a posição no pack. */
+function stickerAdded(s, i) {
+  const m = /^s([0-9a-z]{8})/.exec(s.f || '');
+  if (m) { const t = parseInt(m[1], 36); if (t > 1.4e12 && t < 4e12) return t; }
+  return i; // muito antigo ou sem data: conta pela posição
+}
+function dayGroup(t) {
+  if (!t || t < 1e11) return 'Sem data';
+  const d = new Date(t), now = new Date(), day = 86400000, start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (t >= start) return 'Hoje';
+  if (t >= start - day) return 'Ontem';
+  if (t >= start - 6 * day) return 'Esta semana';
+  if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) return 'Este mês';
+  try { const x = new Intl.DateTimeFormat('pt-PT', { month: 'long', year: 'numeric' }).format(d); return x.charAt(0).toUpperCase() + x.slice(1); } catch (e) { return d.getFullYear() + '-' + (d.getMonth() + 1); }
+}
+const firstWord = s => norm(((s.words && s.words[0]) || (s.secretName || '')).trim());
+/** Ordena [sticker, índice] e põe os títulos dos grupos pelo meio. */
+function sortStickers(items, mode) {
+  const a = items.slice();
+  const add = ([s, i]) => stickerAdded(s, i);
+  const em1 = s => (s.emojis && s.emojis[0]) ? stripVS(s.emojis[0]) : '';
+  let group = null;
+  if (mode === 'new' || mode === 'old') {
+    a.sort((x, y) => mode === 'new' ? add(y) - add(x) || y[1] - x[1] : add(x) - add(y) || x[1] - y[1]);
+    group = x => dayGroup(add(x));
+  } else if (mode === 'used') {
+    a.sort((x, y) => (y[0].last || 0) - (x[0].last || 0) || (y[0].uses || 0) - (x[0].uses || 0) || add(y) - add(x));
+    group = ([s]) => s.last ? dayGroup(s.last * 86400000 + 43200000) : 'Ainda não usados';
+  } else if (mode === 'most') {
+    a.sort((x, y) => (y[0].uses || 0) - (x[0].uses || 0) || (y[0].last || 0) - (x[0].last || 0));
+    group = ([s]) => { const u = s.uses || 0; return u >= 10 ? '10 vezes ou mais' : u >= 2 ? '2 a 9 vezes' : u === 1 ? '1 vez' : 'Ainda não usados'; };
+  } else if (mode === 'az' || mode === 'za') {
+    a.sort((x, y) => { const p = firstWord(x[0]), q = firstWord(y[0]); if (!p !== !q) return p ? -1 : 1; return mode === 'az' ? p.localeCompare(q, 'pt') : q.localeCompare(p, 'pt'); });
+    group = ([s]) => { const w = firstWord(s); if (!w) return 'Sem palavras'; const c = w[0]; return /[a-z]/i.test(c) ? c.toUpperCase() : '#'; };
+  } else if (mode === 'emoji') {
+    const cnt = new Map();
+    a.forEach(([s]) => { const e = em1(s); cnt.set(e, (cnt.get(e) || 0) + 1); });
+    a.sort((x, y) => { const p = em1(x[0]), q = em1(y[0]); if (!p !== !q) return p ? -1 : 1; return (cnt.get(q) - cnt.get(p)) || p.localeCompare(q) || x[1] - y[1]; });
+    group = ([s]) => em1(s) || 'Sem emoji';
+  } else if (mode === 'noemo') {
+    a.sort((x, y) => ((x[0].emojis || []).length ? 1 : 0) - ((y[0].emojis || []).length ? 1 : 0) || x[1] - y[1]);
+    group = ([s]) => (s.emojis || []).length ? 'Com emoji' : 'Sem emoji';
+  } else if (mode === 'anim' || mode === 'sound' || mode === 'fav') {
+    const yes = mode === 'anim' ? (s => !!s.anim) : mode === 'sound' ? (s => !!s.sound) : (s => !!s.fav);
+    a.sort((x, y) => (yes(y[0]) ? 1 : 0) - (yes(x[0]) ? 1 : 0) || x[1] - y[1]);
+    const L = { anim: ['🎞️ Animados', 'Parados'], sound: ['🔊 Com som', 'Sem som'], fav: ['⭐ Favoritos', 'Outros'] }[mode];
+    group = ([s]) => yes(s) ? L[0] : L[1];
+  }
+  if (!group) return a;
+  const out = []; let last = null, hdr = null;
+  for (const x of a) { const g = group(x); if (g !== last) { hdr = { hdr: g, n: 0 }; out.push(hdr); last = g; } hdr.n++; out.push(x); }
+  return out;
+}
+
 function viewFolder() {
   const f = S.folder;
   try { localStorage.setItem('lastFolder', f.uri); } catch (e) {}
@@ -814,11 +916,11 @@ function viewPack() {
   const n = visible(p).length;
   const card = isKb(p) ? el(`<div class="card status">
     <div class="row" style="justify-content:space-between"><b>${n} stickers</b><span class="chip ok">⌨ Só teclado</span></div>
-    <ul class="issues">${iss.map(t => `<li><span class="d"></span>${esc(t)}</li>`).join('') || '<li class="ok"><span class="d"></span>Estes stickers aparecem no teclado de stickers quando escreves as palavras deles.</li>'}</ul>
+    <ul class="issues">${iss.map(t => `<li><span class="d"></span><span style="flex:1">${esc(t)}</span>${/sem emoji nem palavras/.test(t) ? '<button class="issv" data-m="nosug">Ver</button>' : ''}</li>`).join('') || '<li class="ok"><span class="d"></span>Estes stickers aparecem no teclado de stickers quando escreves as palavras deles.</li>'}</ul>
   </div>`) : el(`<div class="card status">
     <div class="row" style="justify-content:space-between"><b>${n}/30 stickers</b>${iss.length ? '<span class="chip warn">Falta pouco</span>' : (isAdded(st) ? '<span class="chip ok">✓ No WhatsApp</span>' : '<span class="chip ok">Pronto</span>')}</div>
     <div class="prog"><i style="width:${Math.min(100, n / 30 * 100)}%"></i></div>
-    <ul class="issues">${iss.map(t => `<li><span class="d"></span>${esc(t)}</li>`).join('') || (isAdded(st) ? '<li class="ok"><span class="d"></span>Está no WhatsApp. As mudanças que fizeres aqui passam para lá sozinhas (pode demorar um pouco ou pedir reabrir o WhatsApp).</li>' : '<li class="ok"><span class="d"></span>Tudo certo — já podes enviar para o WhatsApp.</li>')}</ul>
+    <ul class="issues">${iss.map(t => `<li><span class="d"></span><span style="flex:1">${esc(t)}</span>${/sem emoji/.test(t) ? '<button class="issv" data-m="noemo">Ver</button>' : ''}</li>`).join('') || (isAdded(st) ? '<li class="ok"><span class="d"></span>Está no WhatsApp. As mudanças que fizeres aqui passam para lá sozinhas (pode demorar um pouco ou pedir reabrir o WhatsApp).</li>' : '<li class="ok"><span class="d"></span>Tudo certo — já podes enviar para o WhatsApp.</li>')}</ul>
     <button class="btn block ${isAdded(st) ? 'ghost' : 'primary'}" id="wa" ${iss.length ? 'disabled' : ''}>${ICON.wa}${isAdded(st) ? 'Abrir o WhatsApp' : 'Adicionar ao WhatsApp'}</button>
   </div>`);
   if (!isKb(p)) card.querySelector('#wa').onclick = () => {
@@ -826,6 +928,8 @@ function viewPack() {
     const r = JSON.parse(A.addToWhatsApp(p.id));
     if (r.error) dialog({ title: 'Ainda não dá', text: r.error, buttons: [{ label: 'OK', cls: 'primary' }] });
   };
+  $$('.issv', card).forEach(b => b.onclick = () => setMiss(p, b.dataset.m));
+  const mr = missRow(p); if (mr) card.appendChild(mr);
   v.appendChild(card);
 
   const acts = el(`<div class="actions"><button class="btn" id="ia">${ICON.wa}Do WhatsApp</button><button class="btn" id="ig">${ICON.img}Galeria / ficheiros</button>${p.animated && !isKb(p) ? '' : `<button class="btn" id="ic">✂️ Da foto</button><button class="btn" id="it">🔤 De texto</button>`}${isKb(p) || p.animated ? `<button class="btn" id="ian" style="grid-column:1/-1">🎞️ Animado a partir de vídeo ou GIF</button>` : ''}</div>`);
@@ -843,7 +947,7 @@ function viewPack() {
   v.appendChild(acts);
   // 7.1: stickers que tinham som no WhatsApp mas ainda não têm o som na app
   const noSnd = visible(p).filter(x => x.snd && !x.sound).length, withSnd = visible(p).filter(x => x.sound).length;
-  if (noSnd || withSnd) v.appendChild(el(`<div class="note" style="margin-top:10px">${withSnd ? `🔊 ${withSnd} com som${isKb(p) ? ' (guardado na app; para sair com som no WhatsApp, usa «📲 Ajustar para o WhatsApp» na folha do som)' : ' — no WhatsApp, manda-os pelo separador de stickers do WhatsApp'}.` : ''}${noSnd && withSnd ? '<br>' : ''}${noSnd ? `🔇 ${noSnd} tinham som no WhatsApp, mas falta o som aqui: abre o sticker e toca em «🔇 Juntar o som», ou junta de uma vez os sons originais (.opus ou .zip) — a app encontra o sticker certo pelo código.` : ''}${noSnd ? '<button class="btn block" id="msnd" style="margin-top:8px">🔊 Juntar sons (.opus ou .zip)</button>' : ''}</div>`));
+  if (noSnd || withSnd) v.appendChild(el(`<div class="note" style="margin-top:10px">${withSnd ? `🔊 ${withSnd} com som${isKb(p) ? ' (guardado na app; para sair com som no WhatsApp, usa «📲 Ajustar para o WhatsApp» na folha do som)' : ' — no WhatsApp, manda-os pelo separador de stickers do WhatsApp'}.` : ''}${noSnd && withSnd ? '<br>' : ''}${noSnd ? `🔇 ${noSnd} ${noSnd > 1 ? 'tinham' : 'tinha'} som no WhatsApp e ainda sem som aqui. Junta os sons originais de uma vez: a app encontra o sticker certo pelo código.` : ''}${noSnd ? '<button class="btn block" id="msnd" style="margin-top:8px">🔊 Juntar sons (.opus ou .zip)</button>' : ''}</div>`));
   const msnd = v.querySelector('#msnd'); if (msnd) msnd.onclick = matchSounds;
   if (!n) v.appendChild(el(`<div class="hint" style="margin-top:12px">“Do WhatsApp” abre a pasta onde o WhatsApp guarda os stickers que recebeste (Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers). Também podes partilhar imagens de outra app diretamente para o StickTag.</div>`));
 
@@ -867,7 +971,27 @@ function viewPack() {
   const grid = el('<div class="grid"></div>');
   const shown = [];
   p.stickers.forEach((s, i) => { if (!s.hidden && (!curSec || s.section === curSec)) shown.push([s, i]); }); // os escondidos só existem dentro de um especial
-  progressive(grid, shown, ([s, i]) => {
+  // 7.3: só os que falta alguma coisa
+  const mk = S.pmiss && S.pmiss[p.id], mdef = mk && missOf(mk);
+  if (mdef) {
+    const before = shown.length;
+    for (let k = shown.length - 1; k >= 0; k--) if (!mdef[4](shown[k][0])) shown.splice(k, 1);
+    const ban = el(shown.length
+      ? `<div class="missban"><span class="emo mbi">${mdef[1]}</span><div class="mbt"><b>${shown.length} sticker${shown.length > 1 ? 's' : ''} ${esc(mdef[3])}</b><small>Abre cada um e completa. ${mk === 'nosnd' ? 'Ou junta todos de uma vez com «🔊 Juntar sons».' : 'Ou escolhe vários (☑) e dá-lhes um emoji de uma vez.'}</small></div><button class="btn sm" id="mball">Ver todos</button></div>`
+      : `<div class="missban done"><span class="emo mbi">✅</span><div class="mbt"><b>Já não falta nada aqui</b><small>Todos os ${before} stickers estão completos.</small></div><button class="btn sm" id="mball">Ver todos</button></div>`);
+    $('#mball', ban).onclick = () => { S.pmiss[p.id] = null; render(); };
+    v.appendChild(ban);
+  }
+  // 7.3: ordem escolhida (com títulos de grupo)
+  const psm = psort(), pcur = PSORTS.find(x => x[0] === psm) || PSORTS[0];
+  if (shown.length > 1) {
+    const tl = el(`<div class="ftools"><button class="fpill" data-a="psort"><span class="ic">↕</span>${esc(pcur[2])}<span class="dn">▾</span></button><span class="fcount">${shown.length}</span></div>`);
+    $('[data-a=psort]', tl).onclick = () => openPackSortSheet(psm, render);
+    v.appendChild(tl);
+  }
+  progressive(grid, sortStickers(shown, psm), x => {
+    if (x.hdr) return fgrpEl(x);
+    const [s, i] = x;
     const spN = specialsOf(p.id, s.f);
     const subN = spN.reduce((a, x) => a + subRefs(x).length, 0);
     const em = s.emojis && s.emojis.length ? `<div class="em emo">${s.emojis.map(esc).join('')}</div>` : '<div class="em none">sem emoji</div>';
@@ -882,7 +1006,7 @@ function viewPack() {
   v.appendChild(grid);
   if (S.sel) {
     const bar = el(`<div class="selbar"><span class="n" id="sn"></span><button class="btn sm" id="sa">Tudo</button><button class="btn sm primary" id="se">+ Emoji</button><button class="btn sm" id="sm">Mover</button><button class="btn sm" id="ss">Secção</button><button class="btn sm danger" id="sd">Apagar</button></div>`);
-    bar.querySelector('#sa').onclick = () => { if (S.sel.size === p.stickers.length) S.sel.clear(); else p.stickers.forEach(s => S.sel.add(s.f)); render(); };
+    bar.querySelector('#sa').onclick = () => { const vis = shown.map(x => x[0].f); if (vis.every(f => S.sel.has(f))) vis.forEach(f => S.sel.delete(f)); else vis.forEach(f => S.sel.add(f)); render(); };
     bar.querySelector('#se').onclick = () => { if (!S.sel.size) return toast('Escolhe primeiro os stickers'); bulkEmoji(p); };
     bar.querySelector('#sm').onclick = () => { if (!S.sel.size) return toast('Escolhe primeiro os stickers'); moveStickers(p, Array.from(S.sel)); };
     bar.querySelector('#ss').onclick = async () => { if (!S.sel.size) return toast('Escolhe primeiro os stickers'); await chooseSection(p, Array.from(S.sel)); S.sel = null; render(); };
@@ -1487,11 +1611,11 @@ function openSoundSheet(packId, file, given, onDone) {
         : 'Pack do WhatsApp: depois de guardares, o WhatsApp atualiza o pack e o sticker passa a ter som quando o mandas pelo separador de stickers do WhatsApp (precisa do WhatsApp 2.26.48.10 ou mais recente). O teclado do StickTag também tenta mandá-lo com som (teste).'}</div>
       ${kb ? '<button class="btn block" id="adj" style="margin-top:8px">📲 Ajustar para o WhatsApp</button>' : ''}
       <div class="sec" style="margin-top:16px">${s.sound ? 'Trocar o som' : 'De onde vem o som?'}</div>
-      <div style="display:grid;grid-template-columns:1fr;gap:8px">
-        <button class="btn" id="pf">📁 Áudio ou vídeo do telemóvel</button>
-        <button class="btn" id="mc">${st.rec ? `⏹ Parar (${st.recS} s)` : '🎤 Gravar com o microfone'}</button>
-        <button class="btn" id="cp">🎧 Apanhar o som do WhatsApp (teste)</button>
-        ${s.snd ? '<button class="btn" id="ms">🔎 Procurar o som original em ficheiros (.opus ou .zip)</button>' : ''}
+      <div style="display:grid;grid-template-columns:minmax(0,1fr);gap:8px">
+        ${s.snd ? '<button class="btn block primary" id="ms">🔎 Procurar o som original (.opus ou .zip)</button>' : ''}
+        <button class="btn block" id="pf">📁 Áudio ou vídeo do telemóvel</button>
+        <button class="btn block" id="mc">${st.rec ? `⏹ Parar (${st.recS} s)` : '🎤 Gravar com o microfone'}</button>
+        <button class="btn block" id="cp">🎧 Apanhar o som do WhatsApp (teste)</button>
       </div>
       <div class="hint" style="margin-top:6px">«Apanhar o som do WhatsApp»: o Android pergunta se pode gravar o ecrã (escolhe «Ecrã inteiro»), o WhatsApp abre e tens 12 segundos para tocar no sticker com som. Se ficar em silêncio, o WhatsApp não deixa: usa o microfone com o som do telemóvel alto.</div>
       <div id="ed" style="${st.ab ? '' : 'display:none'};margin-top:16px">
@@ -1499,7 +1623,7 @@ function openSoundSheet(packId, file, given, onDone) {
         <canvas id="wv" width="600" height="90" style="width:100%;height:90px;border-radius:10px;background:#1c2028"></canvas>
         <label class="field"><span id="lst">Começa em ${fmtS(st.sel.start)} s</span><input type="range" id="ss" min="0" max="${st.ab ? st.ab.duration.toFixed(2) : 1}" step="0.05" value="${st.sel.start}" style="width:100%"></label>
         <label class="field"><span id="lln">Duração ${fmtS(st.sel.len)} s (máx. 10)</span><input type="range" id="sl" min="0.3" max="10" step="0.05" value="${st.sel.len}" style="width:100%"></label>
-        <div class="row" style="gap:8px"><button class="btn" id="pl">▶ Ouvir este bocado</button><button class="btn primary" id="sv" style="flex:1">Guardar som</button></div>
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px"><button class="btn block" id="pl">▶ Ouvir</button><button class="btn block primary" id="sv">Guardar som</button></div>
       </div>`;
     const pc = $('#pc', bd);
     if (pc) pc.onclick = async () => { try { const ab = await sndDecode(`f/${encodeURIComponent(p.id)}/${encodeURIComponent(s.sound)}?v=${s.soundV || 0}`); sndPlayBuf(ab); } catch (e) { toast('Não consegui tocar o som'); } };
@@ -4694,7 +4818,12 @@ function editSecret(x) {
 
 /* ---------- respostas do lado nativo ---------- */
 window.App = {
-  onImportProgress(done, total) { busy(`A importar ${done} de ${total}…`); },
+  onImportProgress(done, total) {
+    busy(`A importar ${done} de ${total}…`);
+    // 7.3: se a resposta nunca chegar, não deixa a janela presa para sempre
+    clearTimeout(S.impWatch);
+    S.impWatch = setTimeout(() => { busy(null); reload(); render(); toast('A importação não respondeu. Vê se os stickers entraram e tenta outra vez com menos de cada vez.', 4500); }, 120000);
+  },
   onDupesProgress(done, total) { busy(`A comparar ${done} de ${total}…`); },
   onBulkProgress(r) { if (!r) return; busy(r.total > 0 ? `${r.label} ${r.done} de ${r.total}…` : `${r.label}…`, r.done, r.total); },
   onBulkDone(r) { if (S.bulkCb) S.bulkCb(r); else { busy(null); reload(); render(); } },
@@ -4706,6 +4835,7 @@ window.App = {
   onSoundScan(r) { if (r) onSoundFound(r.found); },
   onSimilar(r) { const f = r && SIMW[r.id]; if (f) { delete SIMW[r.id]; f(r); } },
   onImported(r) {
+    clearTimeout(S.impWatch);
     if (r && r.hidden && S.hiddenCb) { S.hiddenCb(r); return; }
     if (S.vImp && r && !r.cancelled) {
       S.vImp--;

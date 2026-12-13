@@ -672,3 +672,30 @@ html,body{background:var(--bg);-webkit-font-smoothing:antialiased}
 .fblock .seg{display:grid;grid-template-columns:1fr 1fr}
 .flowplan{margin:-4px 0 12px;padding:10px 12px;border-radius:12px;background:var(--greenSoft)}
 .st .sndb{position:absolute;bottom:34px;left:10px;font-size:12px;background:rgba(14,16,20,.82);border-radius:8px;padding:0 5px}
+/* 7.3: encontrar o que falta */
+.issues li .issv{flex:none;height:26px;padding:0 12px;border-radius:13px;background:var(--amberSoft);color:var(--amber);font-size:12.5px;font-weight:700;margin-top:-3px}
+.issues li .issv:active{transform:scale(.96)}
+.missrow{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.missh{font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+.misspills{display:flex;flex-wrap:wrap;gap:8px}
+.misspill{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 6px 0 11px;border-radius:18px;background:var(--card2);border:1px solid var(--line);font-size:13.5px;font-weight:600;color:var(--text);transition:background .15s,border-color .15s}
+.misspill .mi{font-size:16px;line-height:1}
+.misspill b{min-width:24px;height:24px;padding:0 7px;border-radius:12px;background:var(--amberSoft);color:var(--amber);font-size:12.5px;display:inline-grid;place-items:center}
+.misspill.on{background:var(--amberSoft);border-color:rgba(255,181,71,.55);color:var(--amber)}
+.misspill.on b{background:var(--amber);color:#1a1300}
+.misspill:active{transform:scale(.97)}
+.missban{display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:12px 12px 12px 14px;border-radius:var(--r);background:linear-gradient(135deg,rgba(255,181,71,.16),rgba(255,181,71,.06));border:1px solid rgba(255,181,71,.38)}
+.missban .mbi{font-size:26px;line-height:1}
+.missban .mbt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.missban .mbt b{font-size:14.5px}
+.missban .mbt small{font-size:12.5px;color:var(--muted);line-height:1.35}
+.missban.done{background:var(--greenSoft);border-color:rgba(37,211,102,.38)}
+/* 7.3: nada sai do ecrã, mesmo em ecrãs estreitos ou com o tamanho de visualização grande */
+.actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+.actions .btn{white-space:normal;height:auto;min-height:46px;padding:8px 12px;line-height:1.2;text-align:center}
+.btn{max-width:100%}
+.btn.block{white-space:normal;height:auto;min-height:46px;padding-top:10px;padding-bottom:10px;line-height:1.25;text-align:center}
+.row{min-width:0}
+.row > .btn{min-width:0}
+.sheet .bd{overflow-x:hidden}
+@media (max-width:370px){.btn{padding-left:14px;padding-right:14px}.btn.sm{padding-left:10px;padding-right:10px}}
