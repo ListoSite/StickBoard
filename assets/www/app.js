@@ -843,7 +843,8 @@ function viewPack() {
   v.appendChild(acts);
   // 7.1: stickers que tinham som no WhatsApp mas ainda não têm o som na app
   const noSnd = visible(p).filter(x => x.snd && !x.sound).length, withSnd = visible(p).filter(x => x.sound).length;
-  if (noSnd || withSnd) v.appendChild(el(`<div class="note" style="margin-top:10px">${withSnd ? `🔊 ${withSnd} com som${isKb(p) ? ' (guardado na app; para sair com som no WhatsApp, usa «📲 Ajustar para o WhatsApp» na folha do som)' : ' — no WhatsApp, manda-os pelo separador de stickers do WhatsApp'}.` : ''}${noSnd && withSnd ? '<br>' : ''}${noSnd ? `🔇 ${noSnd} tinham som no WhatsApp, mas falta o som aqui: abre o sticker e toca em «🔇 Juntar o som».` : ''}</div>`));
+  if (noSnd || withSnd) v.appendChild(el(`<div class="note" style="margin-top:10px">${withSnd ? `🔊 ${withSnd} com som${isKb(p) ? ' (guardado na app; para sair com som no WhatsApp, usa «📲 Ajustar para o WhatsApp» na folha do som)' : ' — no WhatsApp, manda-os pelo separador de stickers do WhatsApp'}.` : ''}${noSnd && withSnd ? '<br>' : ''}${noSnd ? `🔇 ${noSnd} tinham som no WhatsApp, mas falta o som aqui: abre o sticker e toca em «🔇 Juntar o som», ou junta de uma vez os sons originais (.opus ou .zip) — a app encontra o sticker certo pelo código.` : ''}${noSnd ? '<button class="btn block" id="msnd" style="margin-top:8px">🔊 Juntar sons (.opus ou .zip)</button>' : ''}</div>`));
+  const msnd = v.querySelector('#msnd'); if (msnd) msnd.onclick = matchSounds;
   if (!n) v.appendChild(el(`<div class="hint" style="margin-top:12px">“Do WhatsApp” abre a pasta onde o WhatsApp guarda os stickers que recebeste (Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers). Também podes partilhar imagens de outra app diretamente para o StickTag.</div>`));
 
   if (false) {
@@ -1490,6 +1491,7 @@ function openSoundSheet(packId, file, given, onDone) {
         <button class="btn" id="pf">📁 Áudio ou vídeo do telemóvel</button>
         <button class="btn" id="mc">${st.rec ? `⏹ Parar (${st.recS} s)` : '🎤 Gravar com o microfone'}</button>
         <button class="btn" id="cp">🎧 Apanhar o som do WhatsApp (teste)</button>
+        ${s.snd ? '<button class="btn" id="ms">🔎 Procurar o som original em ficheiros (.opus ou .zip)</button>' : ''}
       </div>
       <div class="hint" style="margin-top:6px">«Apanhar o som do WhatsApp»: o Android pergunta se pode gravar o ecrã (escolhe «Ecrã inteiro»), o WhatsApp abre e tens 12 segundos para tocar no sticker com som. Se ficar em silêncio, o WhatsApp não deixa: usa o microfone com o som do telemóvel alto.</div>
       <div id="ed" style="${st.ab ? '' : 'display:none'};margin-top:16px">
@@ -1511,6 +1513,7 @@ function openSoundSheet(packId, file, given, onDone) {
     const adj = $('#adj', bd); if (adj) adj.onclick = () => adjustForWa(p, s);
     $('#pf', bd).onclick = () => A.pickSound();
     $('#mc', bd).onclick = micToggle;
+    const ms = $('#ms', bd); if (ms) ms.onclick = matchSounds;
     $('#cp', bd).onclick = () => {
       let r = {}; try { r = JSON.parse(A.soundCapture(p.id, s.f)); } catch (e) {}
       if (r.error) toast(r.error);
@@ -1567,11 +1570,18 @@ function openSoundSheet(packId, file, given, onDone) {
     busy(null);
     if (!r || r.error) return toast('Não guardei o som: ' + (r && r.error || 'erro'), 3500);
     S.data = r.data; st.ab = null; st.url = null;
+    if (r.quiet) { draw(); return; }
     toast(`Som guardado ✓ (${fmtS(r.ms / 1000)} s · ${r.fmt === 'm4a' ? 'AAC' : 'Opus'} · ${r.kb} KB)`, 3000);
     draw();
   }
   draw();
   if (given) setSource(given);
+}
+
+/* 7.2: junta sons originais (.opus soltos ou num .zip) aos stickers com o mesmo código (sound-sha256) */
+function matchSounds() {
+  busy('A procurar o sticker de cada som…');
+  A.pickSoundsToMatch();
 }
 
 /* Põe um sticker (com o som) num pack do WhatsApp: move-o se já cumprir as regras, senão refaz em 512×512. */
@@ -4774,6 +4784,20 @@ window.App = {
   onSoundSrc(r) { if (S.sndSheet && S.sndSheet.setSource) S.sndSheet.setSource(r); else if (r && r.error) toast(r.error); },
   onMicPerm(ok) { if (S.sndSheet && S.sndSheet.micPerm) S.sndSheet.micPerm(ok); },
   onSoundSaved(r) { if (S.sndSheet && S.sndSheet.saved) S.sndSheet.saved(r); else { busy(null); if (r && r.data) S.data = r.data; } },
+  onSoundsMatched(r) {
+    busy(null);
+    if (!r || r.cancelled) return;
+    if (r.error) return toast(r.error, 3500);
+    if (r.data) S.data = r.data;
+    const t = r.stickers
+      ? `Juntei o som original a ${r.stickers} sticker${r.stickers > 1 ? 's' : ''} ✓ (${r.matched} de ${r.sounds} sons bateram certo com um código).`
+      : `Nenhum dos ${r.sounds} sons pertence a um sticker que tenhas na app.`;
+    const extra = (r.kept ? ` ${r.kept} já tinham um som escolhido por ti e ficaram como estavam.` : '') + (r.fixed ? ` ${r.fixed} ${r.fixed > 1 ? 'passavam dos 10 s e foram cortados' : 'passava dos 10 s e foi cortado'}.` : '')
+      + (!r.stickers ? ' Os stickers têm de estar num pack da app (importados da pasta do WhatsApp) para a app saber o código deles.' : '');
+    dialog({ title: r.stickers ? '🔊 Sons juntados' : 'Sem correspondências', text: t + extra, buttons: [{ label: 'OK', value: true }] });
+    if (S.sndSheet && S.sndSheet.saved) S.sndSheet.saved({ data: S.data, ms: 0, fmt: '', kb: 0, quiet: true });
+    render();
+  },
   onSoundCaptured() {
     let c = '';
     try { c = A.takeSound ? A.takeSound() : ''; } catch (e) {}

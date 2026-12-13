@@ -34,6 +34,7 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -54,7 +55,7 @@ public class MainActivity extends Activity {
     /** 7.1: o som apanhado do telemóvel (SoundCapService) ficou pronto (extra "snd" = JSON). */
     static final String ACTION_SOUND = "com.josejunior.sticktag.SOUND";
     volatile String pendingSound = null;
-    static final int REQ_SOUND = 20, REQ_MIC_PERM = 21, REQ_CAPSND_PERM = 22;
+    static final int REQ_SOUND = 20, REQ_MIC_PERM = 21, REQ_CAPSND_PERM = 22, REQ_MATCH = 23;
     android.media.MediaRecorder rec;
     File recFile;
     String capSndPack, capSndFile;
@@ -133,6 +134,122 @@ public class MainActivity extends Activity {
         if (url == null || !url.startsWith("c/snd/") || url.contains("..")) return null;
         File f = new File(getCacheDir(), "create/" + url.substring(2));
         return f.exists() ? f : null;
+    }
+
+    /* ---------- 7.2: juntar os sons pelo código ---------- */
+
+    static boolean isZip(byte[] b) { return b.length > 4 && b[0] == 'P' && b[1] == 'K' && b[2] == 3 && b[3] == 4; }
+
+    static byte[] readMax(InputStream in, int max) throws IOException {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[65536]; int r; int total = 0;
+        while ((r = in.read(buf)) > 0) { o.write(buf, 0, r); total += r; if (total > max) return null; }
+        return o.toByteArray();
+    }
+
+    /**
+     * O som de um sticker tem como impressão digital o "sound-sha256" que vai dentro do próprio sticker
+     * (o WhatsApp do PC até guarda os sons com esse código como nome). Aqui lê ficheiros de som soltos
+     * ou dentro de um .zip, calcula o código de cada um e junta-o aos stickers com o mesmo código.
+     */
+    void matchSounds(List<Uri> uris) {
+        JSONObject r = new JSONObject();
+        int files = 0, sounds = 0, matchedSounds = 0, stickers = 0, kept = 0, fixedN = 0;
+        try {
+            List<byte[]> blobs = new ArrayList<byte[]>();
+            for (Uri u : uris) {
+                files++;
+                InputStream in = null;
+                try {
+                    in = getContentResolver().openInputStream(u);
+                    if (in == null) continue;
+                    java.io.BufferedInputStream bin = new java.io.BufferedInputStream(in);
+                    bin.mark(8);
+                    byte[] head = new byte[4];
+                    int got = bin.read(head);
+                    bin.reset();
+                    if (got == 4 && isZip(head)) {
+                        java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(bin);
+                        java.util.zip.ZipEntry e;
+                        while ((e = z.getNextEntry()) != null) {
+                            String n = e.getName().toLowerCase();
+                            if (e.isDirectory() || !(n.endsWith(".opus") || n.endsWith(".ogg") || n.endsWith(".oga") || n.endsWith(".m4a"))) continue;
+                            byte[] b = readMax(z, 2000000);
+                            if (b != null && b.length > 0) blobs.add(b);
+                        }
+                    } else {
+                        byte[] b = readMax(bin, 2000000);
+                        if (b != null && b.length > 0) blobs.add(b);
+                    }
+                } catch (Exception ignored) {
+                } finally { if (in != null) try { in.close(); } catch (Exception ignored) {} }
+            }
+            sounds = blobs.size();
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            synchronized (Store.LOCK) {
+                JSONObject data = Store.load(this);
+                JSONArray packs = data.optJSONArray("packs");
+                java.util.HashMap<String, List<JSONObject[]>> byCode = new java.util.HashMap<String, List<JSONObject[]>>();
+                if (packs != null) for (int i = 0; i < packs.length(); i++) {
+                    JSONObject p = packs.getJSONObject(i);
+                    JSONArray a = p.optJSONArray("stickers");
+                    if (a != null) for (int k = 0; k < a.length(); k++) {
+                        JSONObject s = a.getJSONObject(k);
+                        String c = s.optString("snd", "");
+                        if (c.length() == 0) continue;
+                        List<JSONObject[]> l = byCode.get(c);
+                        if (l == null) { l = new ArrayList<JSONObject[]>(); byCode.put(c, l); }
+                        l.add(new JSONObject[]{p, s});
+                    }
+                }
+                java.util.HashSet<String> touched = new java.util.HashSet<String>();
+                for (byte[] b : blobs) {
+                    String code = android.util.Base64.encodeToString(md.digest(b), android.util.Base64.NO_WRAP);
+                    List<JSONObject[]> l = byCode.get(code);
+                    if (l == null) continue;
+                    matchedSounds++;
+                    for (JSONObject[] ps : l) {
+                        JSONObject p = ps[0], s = ps[1];
+                        String src = s.optString("soundSrc", "");
+                        if (s.optString("sound").length() > 0 && !"match".equals(src) && !"cap".equals(src)) { kept++; continue; }
+                        String f = s.optString("f");
+                        File dir = Store.packDir(this, p.optString("id"));
+                        boolean ogg = Sound.isOggOpus(b);
+                        File tmp = new File(dir, Sound.nameFor(f, ogg ? "opus" : "m4a") + ".tmp" + (ogg ? ".opus" : ".m4a"));
+                        Store.writeFile(tmp, b);
+                        String name; long ms; String fmt = ogg ? "opus" : "m4a";
+                        try {
+                            ms = Sound.check(tmp);
+                            name = Sound.nameFor(f, fmt);
+                            File fin = new File(dir, name);
+                            fin.delete();
+                            if (!tmp.renameTo(fin)) { Store.writeFile(fin, b); tmp.delete(); }
+                        } catch (Exception bad) {
+                            // ex.: passa um bocadinho dos 10 s → refaz o som (corta a 9,8 s)
+                            JSONObject m = Sound.make(tmp.getPath(), 0, Sound.SAFE_MS, dir, f);
+                            tmp.delete();
+                            if (m.has("error")) continue;
+                            name = m.optString("file"); ms = m.optLong("ms"); fmt = m.optString("fmt");
+                            fixedN++;
+                        }
+                        String old = s.optString("sound", "");
+                        if (old.length() > 0 && !old.equals(name)) new File(dir, old).delete();
+                        s.put("sound", name); s.put("soundMs", ms); s.put("soundFmt", fmt);
+                        s.put("soundKB", Math.max(1, new File(dir, name).length() / 1024));
+                        s.put("soundSrc", "match"); s.put("soundOk", true); s.put("soundV", s.optInt("soundV", 0) + 1);
+                        touched.add(p.optString("id"));
+                        stickers++;
+                    }
+                }
+                for (String id : touched) { JSONObject p = Store.findPack(data, id); if (p != null) Store.sync(this, data, p); }
+                if (!touched.isEmpty()) Store.save(this, data);
+                r.put("data", data);
+            }
+            r.put("files", files).put("sounds", sounds).put("matched", matchedSounds).put("stickers", stickers).put("kept", kept).put("fixed", fixedN);
+        } catch (Exception e) {
+            try { r.put("error", "não consegui ler os sons"); } catch (Exception ignored) {}
+        }
+        js("onSoundsMatched", r.toString());
     }
 
     boolean hasMic() {
@@ -526,6 +643,15 @@ public class MainActivity extends Activity {
                 }
                 js("onFolderAdded", f.toString());
             } catch (JSONException e) { js("onFolderAdded", "null"); }
+        } else if (req == REQ_MATCH) {
+            final List<Uri> uris = new ArrayList<Uri>();
+            if (res == RESULT_OK && data != null) {
+                ClipData cd = data.getClipData();
+                if (cd != null) for (int i = 0; i < cd.getItemCount(); i++) uris.add(cd.getItemAt(i).getUri());
+                else if (data.getData() != null) uris.add(data.getData());
+            }
+            if (uris.isEmpty()) { js("onSoundsMatched", "{\"cancelled\":true}"); return; }
+            exec.execute(new Runnable() { @Override public void run() { matchSounds(uris); } });
         } else if (req == REQ_SOUND) {
             final Uri u = (res == RESULT_OK && data != null) ? data.getData() : null;
             if (u == null) { js("onSoundSrc", "{\"cancelled\":true}"); return; }
@@ -1731,6 +1857,21 @@ public class MainActivity extends Activity {
             }
             SoundCapActivity.start(MainActivity.this, packId, file);
             return "{\"ok\":true}";
+        }
+
+        /** 7.2: escolher ficheiros de som (.opus/.m4a) ou um .zip para juntar aos stickers pelo código. */
+        @JavascriptInterface
+        public void pickSoundsToMatch() {
+            ui.post(new Runnable() {
+                @Override public void run() {
+                    Intent it = new Intent(Intent.ACTION_GET_CONTENT);
+                    it.addCategory(Intent.CATEGORY_OPENABLE);
+                    it.setType("*/*");
+                    it.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    it.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "application/ogg", "application/zip", "application/x-zip-compressed", "application/octet-stream"});
+                    try { startActivityForResult(it, REQ_MATCH); } catch (Exception e) { js("onSoundsMatched", "{\"error\":\"Não há nenhuma app para escolher ficheiros.\"}"); }
+                }
+            });
         }
 
         @JavascriptInterface
