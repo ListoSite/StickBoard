@@ -841,6 +841,9 @@ function viewPack() {
   acts.querySelector('#ia').onclick = () => pick(true);
   acts.querySelector('#ig').onclick = () => pick(false);
   v.appendChild(acts);
+  // 7.1: stickers que tinham som no WhatsApp mas ainda não têm o som na app
+  const noSnd = visible(p).filter(x => x.snd && !x.sound).length, withSnd = visible(p).filter(x => x.sound).length;
+  if (noSnd || withSnd) v.appendChild(el(`<div class="note" style="margin-top:10px">${withSnd ? `🔊 ${withSnd} com som${isKb(p) ? ' (guardado na app; para sair com som no WhatsApp, usa «📲 Ajustar para o WhatsApp» na folha do som)' : ' — no WhatsApp, manda-os pelo separador de stickers do WhatsApp'}.` : ''}${noSnd && withSnd ? '<br>' : ''}${noSnd ? `🔇 ${noSnd} tinham som no WhatsApp, mas falta o som aqui: abre o sticker e toca em «🔇 Juntar o som».` : ''}</div>`));
   if (!n) v.appendChild(el(`<div class="hint" style="margin-top:12px">“Do WhatsApp” abre a pasta onde o WhatsApp guarda os stickers que recebeste (Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers). Também podes partilhar imagens de outra app diretamente para o StickTag.</div>`));
 
   if (false) {
@@ -867,7 +870,7 @@ function viewPack() {
     const spN = specialsOf(p.id, s.f);
     const subN = spN.reduce((a, x) => a + subRefs(x).length, 0);
     const em = s.emojis && s.emojis.length ? `<div class="em emo">${s.emojis.map(esc).join('')}</div>` : '<div class="em none">sem emoji</div>';
-    const c = el(`<div class="st"><div class="im"><img loading="lazy" class="${hideAdult(p, s) ? 'nsfw' : ''}" src="${imgUrl(p, s.f)}"></div>${s.adult && !p.adult ? '<span class="a18s">🔞</span>' : ''}${spN.length ? `<span class="spb">${(SP_TYPES[spN[0].type] || {}).icon || '⚡'}${subN ? ' +' + subN : ''}</span>` : ''}${em}${s.snd ? '<span class="sndb" title="Sticker com som">🔊</span>' : ''}${s.words && s.words.length ? `<span class="wd">${s.words.length} pal.</span>` : ''}${s.anim && isKb(p) ? '<span class="wd" style="left:auto;right:10px;top:auto;bottom:34px;color:var(--amber)">GIF</span>' : ''}${S.sel ? '<span class="ck"></span>' : (p.cover === s.f ? '<span class="cv">★</span>' : '')}</div>`);
+    const c = el(`<div class="st"><div class="im"><img loading="lazy" class="${hideAdult(p, s) ? 'nsfw' : ''}" src="${imgUrl(p, s.f)}"></div>${s.adult && !p.adult ? '<span class="a18s">🔞</span>' : ''}${spN.length ? `<span class="spb">${(SP_TYPES[spN[0].type] || {}).icon || '⚡'}${subN ? ' +' + subN : ''}</span>` : ''}${em}${s.sound ? '<span class="sndb" title="Sticker com som">🔊</span>' : s.snd ? '<span class="sndb" title="Tinha som no WhatsApp, mas falta o som na app" style="opacity:.75">🔇</span>' : ''}${s.words && s.words.length ? `<span class="wd">${s.words.length} pal.</span>` : ''}${s.anim && isKb(p) ? '<span class="wd" style="left:auto;right:10px;top:auto;bottom:34px;color:var(--amber)">GIF</span>' : ''}${S.sel ? '<span class="ck"></span>' : (p.cover === s.f ? '<span class="cv">★</span>' : '')}</div>`);
     if (S.sel && S.sel.has(s.f)) c.classList.add('sel');
     c.onclick = () => {
       if (S.sel) { S.sel.has(s.f) ? S.sel.delete(s.f) : S.sel.add(s.f); c.classList.toggle('sel'); updSelBar(); return; }
@@ -1322,7 +1325,7 @@ function openEditor(packId, idx) {
       <div class="sugbox" id="wsug"></div>
       <div class="hint" style="margin-top:6px">Quando escreveres uma destas palavras, o teclado de stickers sugere este sticker. As palavras dos emojis também contam.</div>
       ${learnBlock(s)}
-      <div class="row" style="margin-top:16px;flex-wrap:wrap"><button class="btn sm" id="fv">${s.fav ? '⭐ Favorito' : '☆ Favorito'}</button><button class="btn sm" id="gl">💾 Galeria</button><button class="btn sm" id="cv">${p.cover === s.f ? '★ É a capa' : '☆ Capa'}</button><button class="btn sm" id="mv">Mover</button>${p.adult ? '' : `<button class="btn sm ${s.adult ? 'a18on' : ''}" id="a18">${s.adult ? '🔞 É +18' : '🔞 +18'}</button>`}${(s.anim || p.animated) && !s.sndKeep ? '<button class="btn sm" id="smo">✨ Suavizar</button>' : ''}<button class="btn sm danger" id="dl">Apagar</button></div>`;
+      <div class="row" style="margin-top:16px;flex-wrap:wrap"><button class="btn sm" id="fv">${s.fav ? '⭐ Favorito' : '☆ Favorito'}</button><button class="btn sm" id="gl">💾 Galeria</button><button class="btn sm" id="cv">${p.cover === s.f ? '★ É a capa' : '☆ Capa'}</button><button class="btn sm" id="mv">Mover</button><button class="btn sm" id="sndb">${s.sound ? '🔊 Som' : s.snd ? '🔇 Juntar o som' : '🔊 Som'}</button>${p.adult ? '' : `<button class="btn sm ${s.adult ? 'a18on' : ''}" id="a18">${s.adult ? '🔞 É +18' : '🔞 +18'}</button>`}${(s.anim || p.animated) && !s.sndKeep ? '<button class="btn sm" id="smo">✨ Suavizar</button>' : ''}<button class="btn sm danger" id="dl">Apagar</button></div>`;
     $$('#lw .lchip', bd).forEach(b => b.onclick = async () => {
       const w = b.dataset.w;
       const r = await dialog({ title: `«${w}»`, html: '<div class="hint">O teclado aprendeu esta palavra contigo para este sticker.</div>', buttons: [{ label: 'Tornar palavra fixa', value: 'fix' }, { label: 'Esquecer', cls: 'danger', value: 'forget' }, { label: 'Fechar', cls: 'ghost', value: null }] });
@@ -1371,6 +1374,14 @@ function openEditor(packId, idx) {
     if (!s.hidden) specialSection(() => ({ p: p.id, f: cur().f }), () => p.id, spw);
     $('#cv', bd).onclick = () => { p.cover = s.f; commit(); drawAll(); toast('Capa do pack atualizada'); };
     $('#mv', bd).onclick = async () => { const ok = await moveStickers(p, [s.f]); if (ok) closeOverlay(ov); };
+    $('#sndb', bd).onclick = () => openSoundSheet(p.id, cur().f, null, () => {
+      // volta ao editor com o sticker atualizado (o som pode ter mudado ou o sticker ter saído do pack)
+      if (!sheet.isConnected) return;
+      const f = cur().f; p = packOf(packId);
+      const i = p ? p.stickers.findIndex(x => x.f === f) : -1;
+      if (i < 0) { closeOverlay(ov); return; }
+      idx = i; drawAll();
+    });
     const smo = $('#smo', bd); if (smo) smo.onclick = () => { closeOverlay(ov); openSmooth(p, s); };
     const a18 = $('#a18', bd); if (a18) a18.onclick = () => {
       const c = cur(), on = !c.adult;
@@ -1389,6 +1400,208 @@ function openEditor(packId, idx) {
     };
   }
   drawAll();
+}
+
+/* ---------- 7.1: som dos stickers (o WhatsApp aceita sons nos packs desde a versão 2.26.48.10) ---------- */
+const fmtS = n => (Math.round(n * 10) / 10).toFixed(1).replace('.', ',');
+let sndCtx = null, sndPlay = null;
+function sndAudioCtx() { if (!sndCtx) sndCtx = new (window.AudioContext || window.webkitAudioContext)(); return sndCtx; }
+function sndStop() { try { if (sndPlay) sndPlay.stop(); } catch (e) {} sndPlay = null; }
+async function sndDecode(url) {
+  const buf = await (await fetch(url)).arrayBuffer();
+  return await new Promise((ok, bad) => { try { const pr = sndAudioCtx().decodeAudioData(buf, ok, bad); if (pr && pr.then) pr.then(ok, bad); } catch (e) { bad(e); } });
+}
+function sndPlayBuf(ab, start = 0, len) {
+  sndStop();
+  const c = sndAudioCtx(); if (c.state === 'suspended') c.resume();
+  const s = c.createBufferSource(); s.buffer = ab; s.connect(c.destination);
+  s.start(0, start, len); sndPlay = s;
+  return s;
+}
+/* escolhe sozinho o bocado: salta o silêncio do início e, se o som se repetir (o WhatsApp toca-o 3 vezes), fica com uma volta */
+function sndAuto(ab, src) {
+  const d = ab.getChannelData(0), sr = ab.sampleRate, win = Math.round(sr / 100);
+  const env = []; let pk = 0;
+  for (let i = 0; i + win <= d.length; i += win) { let s = 0; for (let k = i; k < i + win; k++) s += d[k] * d[k]; const v = Math.sqrt(s / win); env.push(v); if (v > pk) pk = v; }
+  if (!pk) return { start: 0, len: Math.min(10, ab.duration) };
+  const th = pk / 25;
+  let a = env.findIndex(v => v > th); if (a < 0) a = 0;
+  let b = env.length - 1; while (b > a && env[b] <= th) b--;
+  let start = Math.max(0, a / 100 - 0.03), end = Math.min(ab.duration, b / 100 + 0.08);
+  let len = end - start;
+  if (src === 'cap' && len > 0.8) {
+    // procura a volta: parecença do som com ele próprio deslocado
+    const e = env.slice(a, b + 1), n = e.length;
+    let best = 0, lag = 0;
+    for (let L = 30; L <= Math.floor(n / 1.8); L++) {
+      let sxy = 0, sxx = 0, syy = 0;
+      for (let i = 0; i + L < n; i++) { const x = e[i], y = e[i + L]; sxy += x * y; sxx += x * x; syy += y * y; }
+      const r = sxy / Math.sqrt(sxx * syy || 1);
+      if (r > best + 0.01) { best = r; lag = L; }
+    }
+    if (best > 0.85 && lag) len = lag / 100;
+  }
+  return { start, len: Math.max(0.3, Math.min(10, len)) };
+}
+function sndWave(cv, ab, sel) {
+  const g = cv.getContext('2d'), W = cv.width, H = cv.height;
+  g.clearRect(0, 0, W, H);
+  const d = ab.getChannelData(0), per = Math.max(1, Math.floor(d.length / W));
+  const x0 = sel.start / ab.duration * W, x1 = (sel.start + sel.len) / ab.duration * W;
+  g.fillStyle = 'rgba(54,214,124,.16)'; g.fillRect(x0, 0, Math.max(2, x1 - x0), H);
+  for (let x = 0; x < W; x++) {
+    let m = 0; const o = x * per;
+    for (let k = 0; k < per; k += 4) { const v = Math.abs(d[o + k] || 0); if (v > m) m = v; }
+    const h = Math.max(1, m * (H - 4));
+    g.fillStyle = x >= x0 && x <= x1 ? '#36d67c' : '#5a6070';
+    g.fillRect(x, (H - h) / 2, 1, h);
+  }
+}
+
+function openSoundSheet(packId, file, given, onDone) {
+  let p = packOf(packId);
+  const sOf = () => { p = packOf(packId); return p && p.stickers.find(x => x.f === file); };
+  if (!sOf()) return toast('Sticker não encontrado');
+  const sheet = el(`<div class="sheet"><div class="hd"><h3>🔊 Som do sticker</h3><button class="iconbtn" id="x">${ICON.close}</button></div><div class="bd"></div></div>`);
+  const st = { src: null, url: null, ab: null, sel: { start: 0, len: 3 }, rec: false, recT: null, recS: 0 };
+  const ov = openOverlay(sheet, { modal: true, onClose: () => { sndStop(); if (st.rec) { try { A.micStop(); } catch (e) {} } clearInterval(st.recT); S.sndSheet = null; if (onDone) onDone(); render(); } });
+  $('#x', sheet).onclick = () => closeOverlay(ov);
+  S.sndSheet = { packId, file, setSource, micPerm: ok => { if (ok) micToggle(); else toast('Sem autorização para o microfone'); }, saved: onSaved };
+
+  function draw() {
+    const s = sOf(); if (!s) { closeOverlay(ov); return; }
+    const kb = isKb(p);
+    const bd = $('.bd', sheet);
+    bd.innerHTML = `
+      <div class="row" style="gap:12px;align-items:center">
+        <img src="${imgUrl(p, s.f)}" style="width:76px;height:76px;object-fit:contain;border-radius:12px;background:#1c2028">
+        <div style="flex:1">${s.sound
+          ? `<b>🔊 Tem som</b> <span class="small muted">${fmtS((s.soundMs || 0) / 1000)} s · ${s.soundFmt === 'm4a' ? 'AAC' : 'Opus'} · ${s.soundKB || 1} KB</span>
+             <div class="row" style="margin-top:8px;gap:8px"><button class="btn sm" id="pc">▶ Ouvir</button><button class="btn sm danger" id="rm">Tirar o som</button></div>`
+          : s.snd ? `<b>🔇 Falta o som</b><div class="hint">Este sticker tinha som no WhatsApp, mas o som não vem no ficheiro. Junta-o aqui.</div>`
+          : `<b>Sem som</b><div class="hint">Junta um som a este sticker (até 10 segundos).</div>`}</div>
+      </div>
+      <div class="note" style="margin-top:12px">${kb
+        ? 'Este pack é só do teclado: o som fica guardado na app. Para o WhatsApp o mandar com som, o sticker tem de estar num pack do WhatsApp.'
+        : 'Pack do WhatsApp: depois de guardares, o WhatsApp atualiza o pack e o sticker passa a ter som quando o mandas pelo separador de stickers do WhatsApp (precisa do WhatsApp 2.26.48.10 ou mais recente). O teclado do StickTag também tenta mandá-lo com som (teste).'}</div>
+      ${kb ? '<button class="btn block" id="adj" style="margin-top:8px">📲 Ajustar para o WhatsApp</button>' : ''}
+      <div class="sec" style="margin-top:16px">${s.sound ? 'Trocar o som' : 'De onde vem o som?'}</div>
+      <div style="display:grid;grid-template-columns:1fr;gap:8px">
+        <button class="btn" id="pf">📁 Áudio ou vídeo do telemóvel</button>
+        <button class="btn" id="mc">${st.rec ? `⏹ Parar (${st.recS} s)` : '🎤 Gravar com o microfone'}</button>
+        <button class="btn" id="cp">🎧 Apanhar o som do WhatsApp (teste)</button>
+      </div>
+      <div class="hint" style="margin-top:6px">«Apanhar o som do WhatsApp»: o Android pergunta se pode gravar o ecrã (escolhe «Ecrã inteiro»), o WhatsApp abre e tens 12 segundos para tocar no sticker com som. Se ficar em silêncio, o WhatsApp não deixa: usa o microfone com o som do telemóvel alto.</div>
+      <div id="ed" style="${st.ab ? '' : 'display:none'};margin-top:16px">
+        <div class="sec">Escolhe o bocado</div>
+        <canvas id="wv" width="600" height="90" style="width:100%;height:90px;border-radius:10px;background:#1c2028"></canvas>
+        <label class="field"><span id="lst">Começa em ${fmtS(st.sel.start)} s</span><input type="range" id="ss" min="0" max="${st.ab ? st.ab.duration.toFixed(2) : 1}" step="0.05" value="${st.sel.start}" style="width:100%"></label>
+        <label class="field"><span id="lln">Duração ${fmtS(st.sel.len)} s (máx. 10)</span><input type="range" id="sl" min="0.3" max="10" step="0.05" value="${st.sel.len}" style="width:100%"></label>
+        <div class="row" style="gap:8px"><button class="btn" id="pl">▶ Ouvir este bocado</button><button class="btn primary" id="sv" style="flex:1">Guardar som</button></div>
+      </div>`;
+    const pc = $('#pc', bd);
+    if (pc) pc.onclick = async () => { try { const ab = await sndDecode(`f/${encodeURIComponent(p.id)}/${encodeURIComponent(s.sound)}?v=${s.soundV || 0}`); sndPlayBuf(ab); } catch (e) { toast('Não consegui tocar o som'); } };
+    const rm = $('#rm', bd);
+    if (rm) rm.onclick = async () => {
+      if (!await confirmBox('Tirar o som?', 'O sticker fica sem som (também no WhatsApp, quando o pack atualizar).', 'Tirar')) return;
+      const r = JSON.parse(A.removeStickerSound(p.id, s.f));
+      if (r.error) return toast(r.error);
+      S.data = r; draw();
+    };
+    const adj = $('#adj', bd); if (adj) adj.onclick = () => adjustForWa(p, s);
+    $('#pf', bd).onclick = () => A.pickSound();
+    $('#mc', bd).onclick = micToggle;
+    $('#cp', bd).onclick = () => {
+      let r = {}; try { r = JSON.parse(A.soundCapture(p.id, s.f)); } catch (e) {}
+      if (r.error) toast(r.error);
+    };
+    if (st.ab) {
+      const wv = $('#wv', bd), ss = $('#ss', bd), sl = $('#sl', bd);
+      const upd = () => {
+        st.sel.start = Math.min(+ss.value, Math.max(0, st.ab.duration - 0.3));
+        st.sel.len = Math.min(+sl.value, 10, st.ab.duration - st.sel.start);
+        $('#lst', bd).textContent = `Começa em ${fmtS(st.sel.start)} s`;
+        $('#lln', bd).textContent = `Duração ${fmtS(st.sel.len)} s (máx. 10)`;
+        sndWave(wv, st.ab, st.sel);
+      };
+      ss.oninput = upd; sl.oninput = upd; upd();
+      $('#pl', bd).onclick = () => sndPlayBuf(st.ab, st.sel.start, st.sel.len);
+      $('#sv', bd).onclick = () => {
+        sndStop();
+        busy('A preparar o som…');
+        A.setStickerSoundAsync(p.id, s.f, st.url, Math.round(st.sel.start * 1000), Math.round(st.sel.len * 1000), st.src || '');
+      };
+    }
+  }
+  async function setSource(r) {
+    if (!r || r.cancelled) return;
+    if (r.error) return toast(r.error, 3200);
+    busy('A ler o som…');
+    try {
+      st.ab = await sndDecode(r.url); st.url = r.url; st.src = r.src;
+      st.sel = sndAuto(st.ab, r.src);
+      busy(null); draw();
+      const ed = $('#ed', sheet); if (ed) setTimeout(() => ed.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+      if (r.silent) {
+        dialog({ title: 'Ficou em silêncio', text: 'Não chegou som nenhum. Ou não tocaste no sticker, ou o WhatsApp não deixa outras apps apanharem o som dele. Experimenta «🎤 Gravar com o microfone» com o som do telemóvel alto.', buttons: [{ label: 'OK', value: true }] });
+      }
+    } catch (e) { busy(null); toast('Não consegui ler esse som', 3200); }
+  }
+  function micToggle() {
+    if (!st.rec) {
+      let r = {}; try { r = JSON.parse(A.micStart()); } catch (e) {}
+      if (r.perm) return; // resposta em App.onMicPerm
+      if (r.error) return toast(r.error);
+      st.rec = true; st.recS = 0; sndStop();
+      st.recT = setInterval(() => { st.recS++; const b = $('#mc', sheet); if (b) b.textContent = `⏹ Parar (${st.recS} s)`; if (st.recS >= 15) micToggle(); }, 1000);
+      draw();
+    } else {
+      st.rec = false; clearInterval(st.recT);
+      let r = {}; try { r = JSON.parse(A.micStop()); } catch (e) {}
+      draw();
+      if (r.error) return toast(r.error);
+      setSource(r);
+    }
+  }
+  function onSaved(r) {
+    busy(null);
+    if (!r || r.error) return toast('Não guardei o som: ' + (r && r.error || 'erro'), 3500);
+    S.data = r.data; st.ab = null; st.url = null;
+    toast(`Som guardado ✓ (${fmtS(r.ms / 1000)} s · ${r.fmt === 'm4a' ? 'AAC' : 'Opus'} · ${r.kb} KB)`, 3000);
+    draw();
+  }
+  draw();
+  if (given) setSource(given);
+}
+
+/* Põe um sticker (com o som) num pack do WhatsApp: move-o se já cumprir as regras, senão refaz em 512×512. */
+async function adjustForWa(p, s) {
+  const anim = !!(s.anim || p.animated);
+  const targets = S.data.packs.filter(x => !isKb(x) && !!x.animated === anim);
+  if (!targets.length) return toast(`Cria primeiro um pack do WhatsApp ${anim ? 'animado' : 'parado'}.`, 3200);
+  let chosen = null;
+  const html = `<div class="hint" style="margin-bottom:8px">O sticker vai para o pack escolhido, com o som. Se não tiver o tamanho que o WhatsApp pede (512×512, até 500 KB), abre o criador para o refazer.</div><div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">${targets.map(o => `<button class="btn" data-id="${esc(o.id)}" style="text-align:left">${esc(o.name)}</button>`).join('')}</div>`;
+  const pr = dialog({ title: 'Para que pack do WhatsApp?', html, buttons: [{ label: 'Cancelar', cls: 'ghost', value: null }] });
+  setTimeout(() => $$('.dialog [data-id]').forEach(b => b.onclick = () => { chosen = b.dataset.id; closeOverlay(); }), 0);
+  await pr;
+  if (!chosen) return;
+  const r = JSON.parse(A.moveSticker(p.id, s.f, chosen));
+  if (!r.error) {
+    S.data = r; while (S.ov.length) closeOverlay();
+    toast('Sticker movido com o som para o pack do WhatsApp ✓', 3000);
+    S.packId = chosen; render(); return;
+  }
+  if (!/regras|512|KB/.test(r.error)) return toast(r.error, 3500);
+  if (!anim) return toast('Este sticker parado não tem o tamanho que o WhatsApp pede (512×512).', 3500);
+  while (S.ov.length) closeOverlay();
+  openAnimCreator(chosen, { mime: 'image/webp', url: imgUrl(p, s.f) }, {
+    onSaved: res => {
+      try { const d = JSON.parse(A.copyStickerSound(p.id, s.f, chosen, res.file)); if (!d.error) S.data = d; else toast(d.error); } catch (e) {}
+      toast('Sticker refeito em 512×512 com o som ✓', 3000);
+      const pk = packOf(chosen);
+      if (pk) openSoundSheet(chosen, res.file);
+    }
+  });
 }
 
 function bulkEmoji(p) {
@@ -4557,6 +4770,22 @@ window.App = {
   },
   onExported(ok) { toast(ok ? 'Ficheiro guardado. Agora importa-o no Gboard.' : 'Não foi guardado', 3200); },
   onShared() { reload(); render(); askSharedPack(); },
+  /* 7.1: sons */
+  onSoundSrc(r) { if (S.sndSheet && S.sndSheet.setSource) S.sndSheet.setSource(r); else if (r && r.error) toast(r.error); },
+  onMicPerm(ok) { if (S.sndSheet && S.sndSheet.micPerm) S.sndSheet.micPerm(ok); },
+  onSoundSaved(r) { if (S.sndSheet && S.sndSheet.saved) S.sndSheet.saved(r); else { busy(null); if (r && r.data) S.data = r.data; } },
+  onSoundCaptured() {
+    let c = '';
+    try { c = A.takeSound ? A.takeSound() : ''; } catch (e) {}
+    if (!c) return;
+    let r; try { r = JSON.parse(c); } catch (e) { return; }
+    reload();
+    if (r.error) toast(r.error, 3500);
+    if (!r.pack || !r.file) return;
+    if (S.sndSheet && S.sndSheet.packId === r.pack && S.sndSheet.file === r.file) { if (!r.error) S.sndSheet.setSource(r); return; }
+    while (S.ov.length) closeOverlay();
+    openSoundSheet(r.pack, r.file, r.error ? null : r);
+  },
   onCaptured() {
     let c = '';
     try { c = A.takeCapture ? A.takeCapture() : ''; } catch (e) {}
@@ -4592,4 +4821,5 @@ document.addEventListener('visibilitychange', () => {
   try { Suggest.setEmojis(EMO); } catch (e) {}
   if (A.sharedCount && A.sharedCount() > 0) askSharedPack();
   window.App.onCaptured();
+  window.App.onSoundCaptured();
 })();

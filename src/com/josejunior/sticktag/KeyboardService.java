@@ -321,6 +321,17 @@ public class KeyboardService extends InputMethodService {
         return null;
     }
 
+    /** commitContent por reflexão (API 25+). */
+    static boolean commit(InputConnection ic, Uri uri, String mime) {
+        try {
+            Class<?> cls = Class.forName("android.view.inputmethod.InputContentInfo");
+            Constructor<?> ctor = cls.getConstructor(Uri.class, ClipDescription.class, Uri.class);
+            Object content = ctor.newInstance(uri, new ClipDescription("sticker", new String[]{mime}), null);
+            Method m = InputConnection.class.getMethod("commitContent", cls, int.class, Bundle.class);
+            return (Boolean) m.invoke(ic, content, 1 /* INPUT_CONTENT_GRANT_READ_URI_PERMISSION */, null);
+        } catch (Exception e) { return false; }
+    }
+
     /** Envia um sticker. Devolve 1 = enviado direto, 2 = pela partilha, 0 = falhou. engine = enviado pelo motor dos especiais. */
     int sendSticker(String packId, String file, boolean engine) { return sendSticker(packId, file, engine, null); }
 
@@ -346,6 +357,16 @@ public class KeyboardService extends InputMethodService {
             String fmt = "share".equals(want) ? null : chooseFormat(mimes, pkg, animated, want);
             Uri uri = ShareProvider.uriFor(this, packId, file);
             String mime = null;
+            // 7.1 (teste): sticker com som num pack do WhatsApp → manda pelo endereço do pack (o mesmo que o WhatsApp
+            // usa para ler o pack), para ver se o WhatsApp junta o som. Se não aceitar, volta ao envio normal.
+            Uri packUri = null;
+            JSONObject allData = "wasticker".equals(fmt) ? Store.load(this) : null;
+            if (allData != null && allData.optBoolean("kbSoundPack", true)) {
+                JSONObject pk = Store.findPack(allData, packId);
+                JSONObject st = pk == null ? null : Store.findSticker(pk, file);
+                if (pk != null && st != null && !Store.isKb(pk) && Store.soundOf(this, pk, st) != null)
+                    packUri = Uri.parse("content://" + Store.authority(this) + "/stickers_asset/" + packId + "/" + file);
+            }
             if ("wasticker".equals(fmt)) mime = "image/webp.wasticker";
             else if ("webp".equals(fmt)) mime = "image/webp";
             else if ("png".equals(fmt) || "gif".equals(fmt)) {
@@ -358,22 +379,17 @@ public class KeyboardService extends InputMethodService {
             if (mime == null && (pkg == null || !WEBP_APPS.contains(pkg))) {
                 try { String sf = animated ? "gif" : "png"; shareUri = convert(f, packId, file, sf, bg); shareMime = "image/" + sf; } catch (Exception ignored) {}
             }
-            boolean ok = false;
+            boolean ok = false, viaPack = false;
             if (mime != null && ic != null && Build.VERSION.SDK_INT >= 25) {
-                try {
-                    Class<?> cls = Class.forName("android.view.inputmethod.InputContentInfo");
-                    Constructor<?> ctor = cls.getConstructor(Uri.class, ClipDescription.class, Uri.class);
-                    Object content = ctor.newInstance(uri, new ClipDescription("sticker", new String[]{mime}), null);
-                    Method m = InputConnection.class.getMethod("commitContent", cls, int.class, Bundle.class);
-                    ok = (Boolean) m.invoke(ic, content, 1 /* INPUT_CONTENT_GRANT_READ_URI_PERMISSION */, null);
-                } catch (Exception e) { ok = false; }
+                if (packUri != null) { ok = commit(ic, packUri, mime); viaPack = ok; }
+                if (!ok) ok = commit(ic, uri, mime);
             }
             if (engine) return ok ? 1 : 0;
-            logApp(pkg, mimes, ok ? "direct:" + fmt : "share:" + shareMime.replace("image/", ""));
+            logApp(pkg, mimes, ok ? "direct:" + fmt + (viaPack ? "+pack" : "") : "share:" + shareMime.replace("image/", ""));
             if (ok) {
                 Boolean dh = deleteHint; deleteHint = null;
                 if (Store.load(this).optBoolean("kbDelete", true) && (dh == null || dh)) deleteAllBefore();
-                result = "{\"ok\":true,\"mode\":\"direct\",\"fmt\":\"" + fmt + "\"}";
+                result = "{\"ok\":true,\"mode\":\"direct\",\"fmt\":\"" + fmt + "\",\"viaPack\":" + viaPack + "}";
                 mode = 1;
             } else {
                 Intent it = new Intent(Intent.ACTION_SEND);

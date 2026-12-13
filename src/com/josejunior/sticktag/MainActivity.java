@@ -51,6 +51,13 @@ public class MainActivity extends Activity {
     /** 7.0: tocaste em «Guardar sticker» nas definições rápidas sem a bolha ligada. */
     static final String ACTION_CAP_NEED_BUBBLE = "com.josejunior.sticktag.CAP_NEED_BUBBLE";
     volatile String pendingCap = null;
+    /** 7.1: o som apanhado do telemóvel (SoundCapService) ficou pronto (extra "snd" = JSON). */
+    static final String ACTION_SOUND = "com.josejunior.sticktag.SOUND";
+    volatile String pendingSound = null;
+    static final int REQ_SOUND = 20, REQ_MIC_PERM = 21, REQ_CAPSND_PERM = 22;
+    android.media.MediaRecorder rec;
+    File recFile;
+    String capSndPack, capSndFile;
     static final int REQ_PICK = 11, REQ_WA = 12, REQ_EXPORT = 13, REQ_BACKUP = 14, REQ_RESTORE = 15, REQ_CREATE = 16, REQ_FOLDER = 17, REQ_ANIM = 18, REQ_BKDIR = 19;
     static final String WA = "com.whatsapp", WA_B = "com.whatsapp.w4b";
 
@@ -90,15 +97,57 @@ public class MainActivity extends Activity {
         });
         web.addJavascriptInterface(new Bridge(), "Android");
         setContentView(web);
-        if (!takeCap(getIntent())) takeShared(getIntent());
+        if (!takeSound(getIntent()) && !takeCap(getIntent())) takeShared(getIntent());
         web.loadUrl(HOST + "index.html");
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (takeSound(intent)) { js("onSoundCaptured", "0"); return; }
         if (takeCap(intent)) { js("onCaptured", "0"); return; }
         if (takeShared(intent)) js("onShared", String.valueOf(shared.size()));
+    }
+
+    boolean takeSound(Intent it) {
+        if (it == null || !ACTION_SOUND.equals(it.getAction())) return false;
+        String j = it.getStringExtra("snd");
+        if (j != null) pendingSound = j;
+        it.setAction(null);
+        return j != null;
+    }
+
+    /** 7.1: apaga o ficheiro de som de um sticker (ao apagar o sticker). */
+    void deleteSound(String packId, JSONObject s) {
+        if (s == null) return;
+        String n = s.optString("sound", "");
+        if (n.length() > 0) new File(Store.packDir(this, packId), n).delete();
+    }
+
+    static boolean copyOk(File a, File b) {
+        try { Store.writeFile(b, Store.readFile(a)); a.delete(); return true; } catch (Exception e) { return false; }
+    }
+
+    /** Ficheiro temporário do som ("c/snd/…" na interface). */
+    File sndPath(String url) {
+        if (url == null || !url.startsWith("c/snd/") || url.contains("..")) return null;
+        File f = new File(getCacheDir(), "create/" + url.substring(2));
+        return f.exists() ? f : null;
+    }
+
+    boolean hasMic() {
+        return Build.VERSION.SDK_INT < 23 || checkSelfPermission("android.permission.RECORD_AUDIO") == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        boolean ok = res != null && res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        if (req == REQ_MIC_PERM) js("onMicPerm", ok ? "true" : "false");
+        else if (req == REQ_CAPSND_PERM) {
+            if (ok && capSndPack != null) SoundCapActivity.start(this, capSndPack, capSndFile);
+            else js("onSoundSrc", "{\"error\":\"Sem autorização para gravar som.\"}");
+        }
     }
 
     boolean takeCap(Intent it) {
@@ -477,6 +526,31 @@ public class MainActivity extends Activity {
                 }
                 js("onFolderAdded", f.toString());
             } catch (JSONException e) { js("onFolderAdded", "null"); }
+        } else if (req == REQ_SOUND) {
+            final Uri u = (res == RESULT_OK && data != null) ? data.getData() : null;
+            if (u == null) { js("onSoundSrc", "{\"cancelled\":true}"); return; }
+            exec.execute(new Runnable() {
+                @Override public void run() {
+                    try {
+                        String mime = getContentResolver().getType(u);
+                        if (mime == null) mime = "audio/mpeg";
+                        String ext = mime.contains("mpeg") && mime.startsWith("audio") ? "mp3" : mime.contains("ogg") || mime.contains("opus") ? "ogg"
+                                : mime.contains("wav") ? "wav" : mime.contains("aac") ? "aac" : mime.contains("flac") ? "flac" : mime.contains("amr") ? "amr"
+                                : mime.contains("webm") ? "webm" : mime.contains("3gp") ? "3gp" : mime.contains("quicktime") ? "mov"
+                                : mime.startsWith("video") ? "mp4" : "m4a";
+                        File dir = Sound.dir(MainActivity.this);
+                        File[] old = dir.listFiles();
+                        if (old != null) for (File o : old) if (o.getName().startsWith("src")) o.delete();
+                        String name = "src" + System.currentTimeMillis() + "." + ext;
+                        InputStream in = getContentResolver().openInputStream(u);
+                        java.io.FileOutputStream out = new java.io.FileOutputStream(new File(dir, name));
+                        byte[] buf = new byte[65536]; int r; long total = 0;
+                        while ((r = in.read(buf)) > 0) { out.write(buf, 0, r); total += r; if (total > 200L * 1024 * 1024) break; }
+                        in.close(); out.close();
+                        js("onSoundSrc", new JSONObject().put("url", "c/snd/" + name).put("src", "file").put("mime", mime).toString());
+                    } catch (Exception e) { js("onSoundSrc", "{\"error\":\"Não consegui abrir esse ficheiro.\"}"); }
+                }
+            });
         } else if (req == REQ_ANIM) {
             final Uri u = (res == RESULT_OK && data != null) ? data.getData() : null;
             if (u == null) { js("onAnimPicked", "null"); return; }
@@ -652,8 +726,10 @@ public class MainActivity extends Activity {
                     if (p == null) return err("pack não encontrado");
                     JSONArray a = p.getJSONArray("stickers"), n = new JSONArray();
                     for (int i = 0; i < a.length(); i++) if (!file.equals(a.getJSONObject(i).optString("f"))) n.put(a.get(i));
+                    JSONObject gone = Store.findSticker(p, file);
                     p.put("stickers", n);
                     new File(Store.packDir(MainActivity.this, packId), file).delete();
+                    deleteSound(packId, gone);
                     Store.sync(MainActivity.this, data, p);
                     Store.save(MainActivity.this, data);
                     return p.toString();
@@ -675,10 +751,15 @@ public class MainActivity extends Activity {
                     if (Store.visibleCount(b) >= Store.maxStickers(b)) return err("Esse pack já está cheio.");
                     JSONObject s = Store.findSticker(a, file);
                     if (s == null) return err("sticker não encontrado");
+                    if (!Store.isKb(b) && s.optBoolean("sndKeep")) {
+                        String why = Store.waRuleProblem(MainActivity.this, from, s, b.optBoolean("animated"));
+                        if (why != null) return err("Este sticker com som " + why + ". Usa «Ajustar para o WhatsApp» na folha do som.");
+                    }
                     File src = new File(Store.packDir(MainActivity.this, from), file);
                     File dst = new File(Store.packDir(MainActivity.this, to), file);
                     if (!src.renameTo(dst)) Store.writeFile(dst, Store.readFile(src));
                     src.delete();
+                    Store.moveSound(MainActivity.this, from, to, s);
                     JSONArray old = a.getJSONArray("stickers"), n = new JSONArray();
                     for (int i = 0; i < old.length(); i++) if (!file.equals(old.getJSONObject(i).optString("f"))) n.put(old.get(i));
                     a.put("stickers", n);
@@ -1070,6 +1151,17 @@ public class MainActivity extends Activity {
                         for (int k = 0; k < a.length(); k++) if (!of.equals(a.getJSONObject(k).optString("f"))) n.put(a.get(k));
                         p.put("stickers", n);
                         new File(Store.packDir(MainActivity.this, op), of).delete();
+                        // 7.1: se o repetido tinha som e o que fica não, o som passa para o que fica
+                        if (s.optString("sound").length() > 0 && keep.optString("sound").length() == 0) {
+                            File sf = new File(Store.packDir(MainActivity.this, op), s.optString("sound"));
+                            String nn = Sound.nameFor(keepFile, s.optString("sound").endsWith(".m4a") ? "m4a" : "opus");
+                            File df = new File(Store.packDir(MainActivity.this, keepPack), nn);
+                            if (sf.exists() && (sf.renameTo(df) || copyOk(sf, df))) {
+                                keep.put("sound", nn); keep.put("soundMs", s.optLong("soundMs")); keep.put("soundV", keep.optInt("soundV", 0) + 1);
+                                if (s.has("soundSrc")) keep.put("soundSrc", s.optString("soundSrc"));
+                            }
+                        } else deleteSound(op, s);
+                        if (s.has("snd") && !keep.has("snd")) keep.put("snd", s.optString("snd"));
                         touched.add(op);
                         relinkSpecials(data, op, of, keepPack, keepFile);
                     }
@@ -1230,6 +1322,7 @@ public class MainActivity extends Activity {
                                     JSONObject st = a.getJSONObject(i);
                                     if (del.contains(st.optString("f"))) {
                                         new File(dir, st.optString("f")).delete(); n++;
+                                        deleteSound(packId, st);
                                         if (System.currentTimeMillis() - last > 150) { progress("A apagar", n, t); last = System.currentTimeMillis(); }
                                     } else keep.put(st);
                                 }
@@ -1273,11 +1366,16 @@ public class MainActivity extends Activity {
                                         boolean stAnim = s.optBoolean("anim") || a.optBoolean("animated");
                                         if (stAnim != b.optBoolean("animated")) { go = false; error = "Os packs do WhatsApp não podem misturar animados com estáticos."; }
                                     }
+                                    if (go && !Store.isKb(b) && s.optBoolean("sndKeep")) {
+                                        String why = Store.waRuleProblem(MainActivity.this, from, s, b.optBoolean("animated"));
+                                        if (why != null) { go = false; error = "Há stickers com som que não cumprem as regras do WhatsApp (512×512, até 500 KB). Usa «Ajustar para o WhatsApp» na folha do som."; }
+                                    }
                                     if (go && !s.optBoolean("hidden") && room <= 0) { go = false; error = "O pack de destino ficou cheio."; }
                                     if (!go) { keep.put(s); continue; }
                                     File src = new File(Store.packDir(MainActivity.this, from), f);
                                     File dst = new File(Store.packDir(MainActivity.this, to), f);
                                     if (!src.renameTo(dst)) { Store.writeFile(dst, Store.readFile(src)); src.delete(); }
+                                    Store.moveSound(MainActivity.this, from, to, s);
                                     Store.forceExif(s);
                                     b.getJSONArray("stickers").put(s);
                                     if (!s.optBoolean("hidden")) room--;
@@ -1563,6 +1661,180 @@ public class MainActivity extends Activity {
                     try { startActivityForResult(it, REQ_RESTORE); } catch (Exception e) { js("onBackup", "{\"cancelled\":true}"); }
                 }
             });
+        }
+
+        /* ---------- 7.1: sons dos stickers ---------- */
+
+        /** Escolher um ficheiro de áudio ou vídeo para tirar o som. Resposta em App.onSoundSrc. */
+        @JavascriptInterface
+        public void pickSound() {
+            ui.post(new Runnable() {
+                @Override public void run() {
+                    Intent it = new Intent(Intent.ACTION_GET_CONTENT);
+                    it.addCategory(Intent.CATEGORY_OPENABLE);
+                    it.setType("*/*");
+                    it.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "video/*"});
+                    try { startActivityForResult(it, REQ_SOUND); } catch (Exception e) { js("onSoundSrc", "{\"error\":\"Não há nenhuma app para escolher ficheiros.\"}"); }
+                }
+            });
+        }
+
+        /** Começa a gravar com o microfone. {"perm":true} = foi pedida a autorização (resposta em App.onMicPerm). */
+        @JavascriptInterface
+        public String micStart() {
+            try {
+                if (!hasMic()) {
+                    ui.post(new Runnable() { @Override public void run() { requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, REQ_MIC_PERM); } });
+                    return "{\"perm\":true}";
+                }
+                if (rec != null) { try { rec.release(); } catch (Exception ignored) {} rec = null; }
+                File dir = Sound.dir(MainActivity.this);
+                File[] old = dir.listFiles();
+                if (old != null) for (File o : old) if (o.getName().startsWith("mic")) o.delete();
+                recFile = new File(dir, "mic" + System.currentTimeMillis() + ".m4a");
+                rec = new android.media.MediaRecorder();
+                rec.setAudioSource(android.media.MediaRecorder.AudioSource.MIC);
+                rec.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
+                rec.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC);
+                rec.setAudioSamplingRate(48000);
+                rec.setAudioEncodingBitRate(128000);
+                rec.setAudioChannels(1);
+                rec.setMaxDuration(20000);
+                rec.setOutputFile(recFile.getPath());
+                rec.prepare();
+                rec.start();
+                return "{\"ok\":true}";
+            } catch (Exception e) {
+                if (rec != null) { try { rec.release(); } catch (Exception ignored) {} rec = null; }
+                return err("não consegui ligar o microfone");
+            }
+        }
+
+        @JavascriptInterface
+        public String micStop() {
+            try {
+                if (rec == null) return err("não estava a gravar");
+                try { rec.stop(); } catch (Exception e) { rec.release(); rec = null; return err("a gravação ficou curta demais"); }
+                rec.release(); rec = null;
+                return new JSONObject().put("url", "c/snd/" + recFile.getName()).put("src", "mic").toString();
+            } catch (Exception e) { return err("não consegui acabar a gravação"); }
+        }
+
+        /** Apanha o som que o telemóvel toca (ex.: tocar no sticker no WhatsApp). Android 10+. */
+        @JavascriptInterface
+        public String soundCapture(String packId, String file) {
+            if (Build.VERSION.SDK_INT < 29) return err("só funciona no Android 10 ou mais recente");
+            capSndPack = packId; capSndFile = file;
+            if (!hasMic()) {
+                ui.post(new Runnable() { @Override public void run() { requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, REQ_CAPSND_PERM); } });
+                return "{\"perm\":true}";
+            }
+            SoundCapActivity.start(MainActivity.this, packId, file);
+            return "{\"ok\":true}";
+        }
+
+        @JavascriptInterface
+        public String takeSound() { String c = pendingSound; pendingSound = null; return c == null ? "" : c; }
+
+        /** Faz o som do sticker a partir do bocado escolhido. Resposta em App.onSoundSaved. */
+        @JavascriptInterface
+        public void setStickerSoundAsync(final String packId, final String file, final String url, final double startMs, final double lenMs, final String src) {
+            exec.execute(new Runnable() {
+                @Override public void run() {
+                    JSONObject r = new JSONObject();
+                    try {
+                        File in = sndPath(url);
+                        if (in == null) { js("onSoundSaved", err("o som escolhido já não existe")); return; }
+                        File dir = Store.packDir(MainActivity.this, packId);
+                        JSONObject m = Sound.make(in.getPath(), (long) startMs, (long) lenMs, dir, file);
+                        if (m.has("error")) { js("onSoundSaved", err(m.optString("error"))); return; }
+                        synchronized (Store.LOCK) {
+                            JSONObject data = Store.load(MainActivity.this);
+                            JSONObject p = Store.findPack(data, packId);
+                            JSONObject s = p == null ? null : Store.findSticker(p, file);
+                            if (s == null) { new File(dir, m.optString("file")).delete(); js("onSoundSaved", err("sticker não encontrado")); return; }
+                            String old = s.optString("sound", "");
+                            if (old.length() > 0 && !old.equals(m.optString("file"))) new File(dir, old).delete();
+                            s.put("sound", m.optString("file"));
+                            s.put("soundMs", m.optLong("ms"));
+                            s.put("soundFmt", m.optString("fmt"));
+                            s.put("soundKB", Math.max(1, m.optLong("bytes") / 1024));
+                            s.put("soundSrc", src == null ? "" : src);
+                            s.put("soundV", s.optInt("soundV", 0) + 1);
+                            s.put("soundOk", true);
+                            Store.sync(MainActivity.this, data, p);
+                            Store.save(MainActivity.this, data);
+                            r.put("data", data);
+                        }
+                        r.put("ms", m.optLong("ms")).put("fmt", m.optString("fmt")).put("kb", Math.max(1, m.optLong("bytes") / 1024));
+                        if (m.has("note")) r.put("note", m.optString("note"));
+                        js("onSoundSaved", r.toString());
+                    } catch (Exception e) { js("onSoundSaved", err("não consegui guardar o som")); }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String removeStickerSound(String packId, String file) {
+            synchronized (Store.LOCK) {
+                try {
+                    JSONObject data = Store.load(MainActivity.this);
+                    JSONObject p = Store.findPack(data, packId);
+                    JSONObject s = p == null ? null : Store.findSticker(p, file);
+                    if (s == null) return err("sticker não encontrado");
+                    deleteSound(packId, s);
+                    s.remove("sound"); s.remove("soundMs"); s.remove("soundFmt"); s.remove("soundKB"); s.remove("soundSrc"); s.remove("soundOk");
+                    s.put("soundV", s.optInt("soundV", 0) + 1);
+                    Store.sync(MainActivity.this, data, p);
+                    Store.save(MainActivity.this, data);
+                    return data.toString();
+                } catch (Exception e) { return err("não consegui tirar o som"); }
+            }
+        }
+
+        /** Copia o som (e o código do som) de um sticker para outro — ex.: depois de «Ajustar para o WhatsApp». */
+        @JavascriptInterface
+        public String copyStickerSound(String fromPack, String fromFile, String toPack, String toFile) {
+            synchronized (Store.LOCK) {
+                try {
+                    JSONObject data = Store.load(MainActivity.this);
+                    JSONObject a = Store.findPack(data, fromPack), b = Store.findPack(data, toPack);
+                    JSONObject s = a == null ? null : Store.findSticker(a, fromFile);
+                    JSONObject t = b == null ? null : Store.findSticker(b, toFile);
+                    if (s == null || t == null) return err("sticker não encontrado");
+                    if (s.has("snd")) t.put("snd", s.optString("snd"));
+                    String n = s.optString("sound", "");
+                    if (n.length() > 0) {
+                        File src = new File(Store.packDir(MainActivity.this, fromPack), n);
+                        String nn = Sound.nameFor(toFile, n.endsWith(".m4a") ? "m4a" : "opus");
+                        File dst = new File(Store.packDir(MainActivity.this, toPack), nn);
+                        if (!src.exists()) return err("o som original não existe");
+                        Store.writeFile(dst, Store.readFile(src));
+                        String old = t.optString("sound", "");
+                        if (old.length() > 0 && !old.equals(nn)) new File(Store.packDir(MainActivity.this, toPack), old).delete();
+                        t.put("sound", nn);
+                        t.put("soundMs", s.optLong("soundMs"));
+                        t.put("soundFmt", s.optString("soundFmt"));
+                        t.put("soundKB", s.optLong("soundKB"));
+                        t.put("soundSrc", s.optString("soundSrc"));
+                        t.put("soundOk", true);
+                        t.put("soundV", t.optInt("soundV", 0) + 1);
+                    }
+                    for (String k : new String[]{"words", "emojis"}) {
+                        JSONArray from = s.optJSONArray(k), to = t.optJSONArray(k);
+                        if (from == null) continue;
+                        if (to == null) { to = new JSONArray(); t.put(k, to); }
+                        for (int i = 0; i < from.length(); i++) {
+                            String v = from.optString(i);
+                            if (!contains(to, v) && !(k.equals("emojis") && to.length() >= 3)) to.put(v);
+                        }
+                    }
+                    Store.forceExif(t);
+                    Store.sync(MainActivity.this, data, b);
+                    Store.save(MainActivity.this, data);
+                    return data.toString();
+                } catch (Exception e) { return err("não consegui copiar o som"); }
+            }
         }
 
         @JavascriptInterface

@@ -23,6 +23,9 @@ public final class Web {
         MIME.put("json", "application/json"); MIME.put("png", "image/png"); MIME.put("webp", "image/webp");
         MIME.put("svg", "image/svg+xml"); MIME.put("wasm", "application/wasm"); MIME.put("mp4", "video/mp4");
         MIME.put("webm", "video/webm"); MIME.put("jpg", "image/jpeg"); MIME.put("gif", "image/gif"); MIME.put("mov", "video/quicktime"); MIME.put("3gp", "video/3gpp");
+        // 7.1: sons
+        MIME.put("opus", "audio/ogg"); MIME.put("ogg", "audio/ogg"); MIME.put("m4a", "audio/mp4"); MIME.put("mp3", "audio/mpeg");
+        MIME.put("wav", "audio/wav"); MIME.put("aac", "audio/aac"); MIME.put("flac", "audio/flac"); MIME.put("amr", "audio/amr");
     }
 
     static WebResourceResponse notFound() {

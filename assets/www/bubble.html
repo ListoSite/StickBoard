@@ -184,7 +184,7 @@ function bigPreview(p, s, send) {
 function tile(p, s, r) {
   const d = document.createElement('button');
   d.className = 's' + (r && r.usualTag ? ' usual' : '');
-  d.innerHTML = `<img loading="lazy" src="${img(p, s.f)}">${s.fav ? '<span class="fv">⭐</span>' : ''}${s.snd ? '<span class="snd">🔊</span>' : ''}${r && r.usualTag ? '<span class="us">🧠</span>' : ''}${r && r.vibe >= 0.45 ? '<span class="vb">🎭</span>' : ''}`;
+  d.innerHTML = `<img loading="lazy" src="${img(p, s.f)}">${s.fav ? '<span class="fv">⭐</span>' : ''}${s.sound || s.snd ? `<span class="snd">${s.sound ? '🔊' : '🔇'}</span>` : ''}${r && r.usualTag ? '<span class="us">🧠</span>' : ''}${r && r.vibe >= 0.45 ? '<span class="vb">🎭</span>' : ''}`;
   let lt = null, longDone = false;
   d.addEventListener('touchstart', () => { longDone = false; lt = setTimeout(() => { longDone = true; bigPreview(p, s, () => d.onclick()); }, 450); }, { passive: true });
   d.addEventListener('touchmove', () => clearTimeout(lt), { passive: true });

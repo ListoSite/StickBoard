@@ -98,6 +98,49 @@ public final class Store {
         return null;
     }
 
+    /** 7.1: o sticker a que pertence este ficheiro de som. */
+    public static JSONObject findBySound(JSONObject pack, String soundFile) {
+        JSONArray a = pack.optJSONArray("stickers");
+        if (a == null || soundFile == null || soundFile.length() == 0) return null;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject s = a.optJSONObject(i);
+            if (s != null && soundFile.equals(s.optString("sound"))) return s;
+        }
+        return null;
+    }
+
+    /** 7.1: nome do som para o WhatsApp (null se não tiver, se o ficheiro faltar ou se não passar nas regras). */
+    public static String soundOf(Context c, JSONObject pack, JSONObject s) {
+        String n = s.optString("sound", "");
+        if (n.length() == 0 || !s.optBoolean("soundOk", true)) return null;
+        File f = new File(packDir(c, pack.optString("id")), n);
+        if (!f.exists() || f.length() == 0 || f.length() > Sound.MAX_BYTES) return null;
+        return n;
+    }
+
+    /** 7.1: leva o som de um sticker para outro pack (ao mover). */
+    public static void moveSound(Context c, String from, String to, JSONObject s) {
+        String n = s.optString("sound", "");
+        if (n.length() == 0) return;
+        File src = new File(packDir(c, from), n), dst = new File(packDir(c, to), n);
+        if (!src.exists()) return;
+        try {
+            if (!src.renameTo(dst)) { writeFile(dst, readFile(src)); src.delete(); }
+        } catch (IOException ignored) {}
+    }
+
+    /** 7.1: um sticker original (com som) que não cumpre as regras de um pack do WhatsApp. null = cumpre. */
+    public static String waRuleProblem(Context c, String packId, JSONObject s, boolean animatedPack) {
+        try {
+            byte[] b = readFile(new File(packDir(c, packId), s.optString("f")));
+            Webp.Info wi = Webp.info(b);
+            if (wi == null) return "não consegui ler o sticker";
+            if (wi.width != 512 || wi.height != 512) return "tem " + wi.width + "×" + wi.height + " (o WhatsApp pede 512×512)";
+            if (b.length > (animatedPack ? ANIM_LIMIT : STATIC_LIMIT)) return "tem " + (b.length / 1024) + " KB (o máximo é " + ((animatedPack ? ANIM_LIMIT : STATIC_LIMIT) / 1024) + " KB)";
+            return null;
+        } catch (IOException e) { return "não consegui ler o sticker"; }
+    }
+
     public static JSONObject findSticker(JSONObject pack, String file) {
         JSONArray a = pack.optJSONArray("stickers");
         if (a == null) return null;
@@ -179,7 +222,8 @@ public final class Store {
             sb.append('#').append(s.optString("f")).append(':').append(joinArr(s.optJSONArray("emojis"), ","))
               .append(':').append(joinArr(s.optJSONArray("words"), ","))
               .append(':').append(s.optString("secretName", "")).append(':').append(s.optString("secretPub", ""))
-              .append(s.optBoolean("hidden") ? ":h" : "");
+              .append(s.optBoolean("hidden") ? ":h" : "")
+              .append(':').append(s.optString("sound", "")).append(':').append(s.optInt("soundV", 0));
         }
         return sb.toString();
     }

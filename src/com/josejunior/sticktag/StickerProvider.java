@@ -62,7 +62,8 @@ public class StickerProvider extends ContentProvider {
             c.setNotificationUri(getContext().getContentResolver(), uri);
             return c;
         } else if (code == STICKERS) {
-            MatrixCursor c = new MatrixCursor(new String[]{"sticker_file_name", "sticker_emoji", "sticker_accessibility_text"});
+            // 7.1: "sticker_sound_file_name" = som do sticker (WhatsApp 2.26.48.10+; as versões antigas ignoram a coluna)
+            MatrixCursor c = new MatrixCursor(new String[]{"sticker_file_name", "sticker_emoji", "sticker_accessibility_text", "sticker_sound_file_name"});
             JSONObject p = Store.findPack(data, uri.getLastPathSegment());
             if (p != null && !Store.isKb(p)) {
                 JSONArray a = p.optJSONArray("stickers");
@@ -79,7 +80,7 @@ public class StickerProvider extends ContentProvider {
                     if (s.optBoolean("hidden")) continue; // só existem dentro de um especial
                     String em = Store.joinArr(s.optJSONArray("emojis"), ",");
                     if (onlyTagged && em.length() == 0) continue;
-                    c.addRow(new Object[]{s.optString("f"), em, Store.a11yText(data, p, s)});
+                    c.addRow(new Object[]{s.optString("f"), em, Store.a11yText(data, p, s), Store.soundOf(getContext(), p, s)});
                 }
             }
             c.setNotificationUri(getContext().getContentResolver(), uri);
@@ -95,7 +96,7 @@ public class StickerProvider extends ContentProvider {
         String id = seg.get(1), name = seg.get(2);
         JSONObject p = Store.findPack(Store.load(getContext()), id);
         if (p == null) return null;
-        if (!name.equals(p.optString("tray", "tray.png")) && Store.findSticker(p, name) == null) return null;
+        if (!name.equals(p.optString("tray", "tray.png")) && Store.findSticker(p, name) == null && Store.findBySound(p, name) == null) return null;
         File f = new File(Store.packDir(getContext(), id), name);
         return f.exists() ? f : null;
     }
@@ -120,7 +121,12 @@ public class StickerProvider extends ContentProvider {
             case METADATA: return "vnd.android.cursor.dir/vnd." + authority + ".metadata";
             case METADATA_ONE: return "vnd.android.cursor.item/vnd." + authority + ".metadata";
             case STICKERS: return "vnd.android.cursor.dir/vnd." + authority + ".stickers";
-            case ASSET: return uri.getLastPathSegment().endsWith(".png") ? "image/png" : "image/webp";
+            case ASSET: {
+                String n = uri.getLastPathSegment();
+                if (n.endsWith(".opus")) return "audio/ogg";
+                if (n.endsWith(".m4a")) return "audio/mp4";
+                return n.endsWith(".png") ? "image/png" : "image/webp";
+            }
             default: throw new IllegalArgumentException("URI desconhecido: " + uri);
         }
     }
